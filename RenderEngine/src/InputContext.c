@@ -440,6 +440,7 @@ int InputContextCreate(InputContext* inputContext, AppContext* appContext, TTF_F
     inputContext->lineRenderIndexEnd = 0;
 
     inputContext->tabWidth = 5;
+    inputContext->highlightRadius = 0.0f;
 
     inputContext->app_context = appContext;
     inputContext->layout = layout;

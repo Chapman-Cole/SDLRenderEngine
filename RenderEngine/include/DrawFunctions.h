@@ -1,8 +1,8 @@
 #ifndef DRAWFUNCTIONS_H
 #define DRAWFUNCTIONS_H
 
-#include "RenderContext.h"
 #include "GPUText.h"
+#include "RenderContext.h"
 
 // Position refers to the top left corner of the rectangle. Both the position and size
 // parameters should be in pixels.
@@ -17,5 +17,15 @@ void DrawCircle(RenderContext* renderContext, float center[2], float radius, flo
 void DrawText(RenderContext* renderContext, GPUText* text, float position[2]);
 
 void DrawInputContext(RenderContext* renderContext, InputContext* inputContext);
+
+#define HIGHLIGHT_TOP_LEFT_BEZEL_OUT (1 << 0)
+#define HIGHLIGHT_TOP_RIGHT_BEZEL_OUT (1 << 1)
+#define HIGHLIGHT_BOTTOM_LEFT_BEZEL_OUT (1 << 2)
+#define HIGHLIGHT_BOTTOM_RIGHT_BEZEL_OUT (1 << 3)
+#define HIGHLIGHT_TOP_LEFT_NO_BEZEL (1 << 4)
+#define HIGHLIGHT_TOP_RIGHT_NO_BEZEL (1 << 5)
+#define HIGHLIGHT_BOTTOM_LEFT_NO_BEZEL (1 << 6)
+#define HIGHLIGHT_BOTTOM_RIGHT_NO_BEZEL (1 << 7)
+void DrawTextHighlight(RenderContext* renderContext, float position[2], float size[2], float color[4], float cornerRadius, uint32_t flags);
 
 #endif

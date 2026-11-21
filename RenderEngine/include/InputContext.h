@@ -126,6 +126,7 @@ typedef struct InputContext {
     bool inputContextHasFocus;
     bool lShiftDown;
     SDL_Cursor* textCursor;
+    float highlightRadius;
 } InputContext;
 
 // For use with SDL_PollEvent (or inside SDL_AppEvent callback). Also make sure to call
@@ -208,6 +209,10 @@ static inline void InputContextSetHighlightColor(InputContext* inputContext, flo
 
 static inline void InputContextSetBlinkDelay(InputContext* inputContext, float blink_delay) {
     inputContext->cursorBlinkDelay = blink_delay;
+}
+
+static inline void InputContextSetHighlightRadius(InputContext* inputContext, float radius) {
+    inputContext->highlightRadius = radius;
 }
 
 #endif

@@ -127,6 +127,7 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv) {
     InputContextCreate(&inputContext, &appContext, FontRegistryGetWithKey(&fontRegistry, HackRegular12), (float[4]){1.0, 1.0, 1.0, 1.0}, (float[4]){0.80, 0.80, 0.80, 1.0}, (InputContextLayout){.x = 0, .y = 0, .width = 100, .height = 100});
     InputContextSetLayoutMode(&inputContext, INPUT_CONTEXT_LAYOUT_MODE_SCROLLABLE);
     InputContextSetTabWidth(&inputContext, 4);
+    InputContextSetHighlightRadius(&inputContext, 14);
 
     ClayCompositorCreate(&clayCompositor, &appContext, &fontRegistry);
 

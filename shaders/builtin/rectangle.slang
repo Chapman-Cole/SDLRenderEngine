@@ -11,7 +11,7 @@ struct FragmentStageOutput {
     float4 color;
 };
 
-struct VertexUniformData {  
+struct VertexUniformData {
     float2 position;
     float2 size;
     float2 windowDims;
@@ -88,14 +88,14 @@ FragmentStageOutput fragmentMain(VertexToFragment fragPos) : SV_Target {
     if (fragmentUniform.cornerRadii.x > 0.0) {
         float radius = fragmentUniform.cornerRadii.x;
 
-        float adjustedX = -adjustedPos.x - adjustedBounds.x + radius;
+        float adjustedX = adjustedPos.x - (-adjustedBounds.x + radius);
+        float adjustedY = adjustedPos.y - (adjustedBounds.y - radius);
 
-        if (adjustedPos.x < radius - adjustedBounds.x) {
-            float root = sqrt(radius * radius - adjustedX * adjustedX);
-
-            if (adjustedPos.y > adjustedBounds.y - radius + root) {
-                discard;
-            }
+        if (
+            (adjustedPos.x < -adjustedBounds.x + radius) &&
+            (adjustedPos.y > adjustedBounds.y - radius) &&
+            (adjustedX * adjustedX + adjustedY * adjustedY > radius * radius)) {
+            discard;
         }
     }
 
@@ -103,14 +103,14 @@ FragmentStageOutput fragmentMain(VertexToFragment fragPos) : SV_Target {
     if (fragmentUniform.cornerRadii.y > 0.0) {
         float radius = fragmentUniform.cornerRadii.y;
 
-        float adjustedX = adjustedPos.x - adjustedBounds.x + radius;
+        float adjustedX = adjustedPos.x - (adjustedBounds.x - radius);
+        float adjustedY = adjustedPos.y - (adjustedBounds.y - radius);
 
-        if (adjustedPos.x > adjustedBounds.x - radius) {
-            float root = sqrt(radius * radius - adjustedX * adjustedX);
-
-            if (adjustedPos.y > adjustedBounds.y - radius + root) {
-                discard;
-            }
+        if (
+            (adjustedPos.x > adjustedBounds.x - radius) &&
+            (adjustedPos.y > adjustedBounds.y - radius) &&
+            (adjustedX * adjustedX + adjustedY * adjustedY > radius * radius)) {
+            discard;
         }
     }
 
@@ -118,14 +118,14 @@ FragmentStageOutput fragmentMain(VertexToFragment fragPos) : SV_Target {
     if (fragmentUniform.cornerRadii.z > 0.0) {
         float radius = fragmentUniform.cornerRadii.z;
 
-        float adjustedX = -adjustedPos.x - adjustedBounds.x + radius;
+        float adjustedX = adjustedPos.x - (-adjustedBounds.x + radius);
+        float adjustedY = adjustedPos.y - (-adjustedBounds.y + radius);
 
-        if (adjustedPos.x < radius - adjustedBounds.x) {
-            float root = sqrt(radius * radius - adjustedX * adjustedX);
-
-            if (adjustedPos.y < -adjustedBounds.y + radius - root) {
-                discard;
-            }
+        if (
+            (adjustedPos.x < -adjustedBounds.x + radius) &&
+            (adjustedPos.y < -adjustedBounds.y + radius) &&
+            (adjustedX * adjustedX + adjustedY * adjustedY > radius * radius)) {
+            discard;
         }
     }
 
@@ -133,14 +133,14 @@ FragmentStageOutput fragmentMain(VertexToFragment fragPos) : SV_Target {
     if (fragmentUniform.cornerRadii.w > 0.0) {
         float radius = fragmentUniform.cornerRadii.w;
 
-        float adjustedX = adjustedPos.x - adjustedBounds.x + radius;
+        float adjustedX = adjustedPos.x - (adjustedBounds.x - radius);
+        float adjustedY = adjustedPos.y - (-adjustedBounds.y + radius);
 
-        if (adjustedPos.x > adjustedBounds.x - radius) {
-            float root = sqrt(radius * radius - adjustedX * adjustedX);
-
-            if (adjustedPos.y < -adjustedBounds.y + radius - root) {
-                discard;
-            }
+        if (
+            (adjustedPos.x > adjustedBounds.x - radius) &&
+            (adjustedPos.y < -adjustedBounds.y + radius) &&
+            (adjustedX * adjustedX + adjustedY * adjustedY > radius * radius)) {
+            discard;
         }
     }
 

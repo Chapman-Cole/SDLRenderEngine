@@ -7,6 +7,8 @@
 #include "shaders/builtin/headers/text_vertex_spirv.h"
 #include "shaders/builtin/headers/textcursor_fragment_spirv.h"
 #include "shaders/builtin/headers/textcursor_vertex_spirv.h"
+#include "shaders/builtin/headers/texthighlight_fragment_spirv.h"
+#include "shaders/builtin/headers/texthighlight_vertex_spirv.h"
 #include "vulkan/vulkan.h"
 
 #ifdef _WIN32
@@ -18,6 +20,8 @@
 #include "shaders/builtin/headers/text_vertex_dxil.h"
 #include "shaders/builtin/headers/textcursor_fragment_dxil.h"
 #include "shaders/builtin/headers/textcursor_vertex_dxil.h"
+#include "shaders/builtin/headers/texthighlight_fragment_dxil.h"
+#include "shaders/builtin/headers/texthighlight_vertex_dxil.h"
 #endif
 
 static SDL_GPUColorTargetBlendState DefaultBlendState = {
@@ -442,7 +446,12 @@ static inline int AppContextLoadTextCursorPipeline(AppContext* app_context) {
                     .blend_state = DefaultBlendState,
                 }},
             },
-            .vertex_input_state = (SDL_GPUVertexInputState){.num_vertex_attributes = 0, .vertex_attributes = NULL, .num_vertex_buffers = 0, .vertex_buffer_descriptions = NULL},
+            .vertex_input_state = (SDL_GPUVertexInputState){
+                .num_vertex_attributes = 0,
+                .vertex_attributes = NULL,
+                .num_vertex_buffers = 0,
+                .vertex_buffer_descriptions = NULL,
+            },
             .rasterizer_state = DefaultRasterizerState,
             .primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST,
             .vertex_shader = textCursorVertexShader,
@@ -454,6 +463,108 @@ static inline int AppContextLoadTextCursorPipeline(AppContext* app_context) {
 
     if (app_context->builtinPipelines[BUILTIN_PIPELINE_TEXT_CURSOR] == NULL) {
         SDL_Log("Failed to create text cursor graphics pipeline: %s", SDL_GetError());
+        return false;
+    }
+
+    return true;
+}
+
+static inline int AppContextLoadTextHighlightPipeline(AppContext* app_context) {
+    size_t vertex_shader_source_len = 0;
+    size_t fragment_shader_source_len = 0;
+    Uint8* vertex_shader_source = NULL;
+    Uint8* fragment_shader_source = NULL;
+
+    switch (app_context->shaderFormat) {
+    case SDL_GPU_SHADERFORMAT_SPIRV:
+        vertex_shader_source_len = texthighlight_vertex_spirv_source_len;
+        vertex_shader_source = (Uint8*)texthighlight_vertex_spirv_source;
+
+        fragment_shader_source_len = texthighlight_fragment_spirv_source_len;
+        fragment_shader_source = (Uint8*)texthighlight_fragment_spirv_source;
+        break;
+
+    case SDL_GPU_SHADERFORMAT_DXIL:
+#ifdef _WIN32
+        vertex_shader_source_len = texthighlight_vertex_dxil_source_len;
+        vertex_shader_source = (Uint8*)texthighlight_vertex_dxil_source;
+
+        fragment_shader_source_len = texthighlight_fragment_dxil_source_len;
+        fragment_shader_source = (Uint8*)texthighlight_fragment_dxil_source;
+#endif
+        break;
+
+    default:
+        break;
+    }
+
+    SDL_GPUShader* vertexShader = SDL_CreateGPUShader(
+        app_context->device,
+        &(SDL_GPUShaderCreateInfo){
+            .code = vertex_shader_source,
+            .code_size = vertex_shader_source_len,
+            .entrypoint = "main",
+            .format = app_context->shaderFormat,
+            .stage = SDL_GPU_SHADERSTAGE_VERTEX,
+            .num_samplers = 0,
+            .num_storage_buffers = 0,
+            .num_storage_textures = 0,
+            .num_uniform_buffers = 1,
+            .props = 0,
+        });
+
+    if (vertexShader == NULL) {
+        SDL_Log("ERROR: Failed to create vertex shader for text highlight: %s", SDL_GetError());
+        return false;
+    }
+
+    SDL_GPUShader* fragmentShader = SDL_CreateGPUShader(
+        app_context->device,
+        &(SDL_GPUShaderCreateInfo){
+            .code = fragment_shader_source,
+            .code_size = fragment_shader_source_len,
+            .entrypoint = "main",
+            .format = app_context->shaderFormat,
+            .stage = SDL_GPU_SHADERSTAGE_FRAGMENT,
+            .num_samplers = 0,
+            .num_storage_buffers = 0,
+            .num_storage_textures = 0,
+            .num_uniform_buffers = 1,
+            .props = 0,
+        });
+
+    if (fragmentShader == NULL) {
+        SDL_Log("ERROR: Failed to create fragment shader for text highlight: %s", SDL_GetError());
+        return false;
+    }
+
+    app_context->builtinPipelines[BUILTIN_PIPELINE_TEXT_HIGHLIGHT] = SDL_CreateGPUGraphicsPipeline(
+        app_context->device,
+        &(SDL_GPUGraphicsPipelineCreateInfo){
+            .target_info = {
+                .num_color_targets = 1,
+                .color_target_descriptions = (SDL_GPUColorTargetDescription[]){{
+                    .format = SDL_GetGPUSwapchainTextureFormat(app_context->device, app_context->window),
+                    .blend_state = DefaultBlendState,
+                }},
+            },
+            .vertex_input_state = (SDL_GPUVertexInputState){
+                .num_vertex_attributes = 0,
+                .vertex_attributes = NULL,
+                .num_vertex_buffers = 0,
+                .vertex_buffer_descriptions = NULL,
+            },
+            .rasterizer_state = DefaultRasterizerState,
+            .primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST,
+            .vertex_shader = vertexShader,
+            .fragment_shader = fragmentShader,
+        });
+
+    SDL_ReleaseGPUShader(app_context->device, vertexShader);
+    SDL_ReleaseGPUShader(app_context->device, fragmentShader);
+
+    if (app_context->builtinPipelines[BUILTIN_PIPELINE_TEXT_HIGHLIGHT] == NULL) {
+        SDL_Log("Failed to create text highlight graphics pipeline: %s", SDL_GetError());
         return false;
     }
 
@@ -558,6 +669,10 @@ int AppContextInit(AppContext* app_context, SDL_WindowFlags windowFlags, bool gp
     }
 
     if (!AppContextLoadTextCursorPipeline(app_context)) {
+        return -1;
+    }
+
+    if (!AppContextLoadTextHighlightPipeline(app_context)) {
         return -1;
     }
 

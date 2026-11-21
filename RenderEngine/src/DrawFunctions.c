@@ -93,6 +93,25 @@ typedef struct TextCursorFragmentUniform {
     float4 color;
 } TextCursorFragmentUniform;
 
+typedef struct TextHighlightVertexUniform {
+    float2 position;
+    float2 size;
+    float2 windowDims;
+    float cornerRadius;
+    float pad;
+} TextHighlightVertexUniform;
+
+typedef struct TextHighlightFragmentUniform {
+    float4 color;
+    float2 position;
+    float2 size;
+    float cornerRadius;
+    uint32_t flags;
+    float2 pad;
+} TextHighlightFragmentUniform;
+
+#define set_float4(arr, x, y, z, w) (arr[0] = x; arr[1] = y; arr[2] = z; arr[3] = w;)
+
 void DrawRectangle(RenderContext* renderContext, float position[2], float size[2], float color[4]) {
     SDL_BindGPUGraphicsPipeline(
         renderContext->renderPass,
@@ -227,6 +246,31 @@ void DrawText(RenderContext* renderContext, GPUText* text, float position[2]) {
 
         SDL_DrawGPUIndexedPrimitives(renderContext->renderPass, text->atlasses[i].numIndices, 1, 0, 0, 0);
     }
+}
+
+void DrawTextHighlight(RenderContext* renderContext, float position[2], float size[2], float color[4], float cornerRadius, uint32_t flags) {
+    SDL_BindGPUGraphicsPipeline(
+        renderContext->renderPass,
+        renderContext->appContext->builtinPipelines[BUILTIN_PIPELINE_TEXT_HIGHLIGHT]);
+
+    TextHighlightVertexUniform vertexUniform = (TextHighlightVertexUniform){
+        .size = (float2){size[0], size[1]},
+        .position = (float2){position[0], position[1]},
+        .windowDims = (float2){renderContext->renderWidth, renderContext->renderHeight},
+        .cornerRadius = cornerRadius,
+    };
+    SDL_PushGPUVertexUniformData(renderContext->cmdbuf, 0, &vertexUniform, sizeof(vertexUniform));
+
+    TextHighlightFragmentUniform fragmentUniform = (TextHighlightFragmentUniform){
+        .color = (float4){color[0], color[1], color[2], color[3]},
+        .position = (float2){position[0], position[1]},
+        .size = (float2){size[0], size[1]},
+        .cornerRadius = cornerRadius,
+        .flags = flags,
+    };
+    SDL_PushGPUFragmentUniformData(renderContext->cmdbuf, 0, &fragmentUniform, sizeof(fragmentUniform));
+
+    SDL_DrawGPUPrimitives(renderContext->renderPass, 6, 1, 0, 0);
 }
 
 void DrawInputContext(RenderContext* renderContext, InputContext* inputContext) {
@@ -394,14 +438,15 @@ void DrawInputContext(RenderContext* renderContext, InputContext* inputContext) 
                 }
             }
 
-            DrawRectangle(
+            DrawRectangleRounded(
                 renderContext,
                 (float[2]){
                     inputContext->layout.x - inputContext->scrollHorizontalOffset + offsetX,
                     highlightOffsetY - inputContext->scrollVerticalOffset,
                 },
                 (float[2]){lineWidth, inputContext->line_spacing},
-                inputContext->highlightColor);
+                inputContext->highlightColor,
+                (float[4]){inputContext->highlightRadius, inputContext->highlightRadius, inputContext->highlightRadius, inputContext->highlightRadius});
         }
     } else {
         int highlightRenderIndexStart;
@@ -414,22 +459,65 @@ void DrawInputContext(RenderContext* renderContext, InputContext* inputContext) 
 
         int highlightRenderIndexEnd = SDL_min(endLineIndex, inputContext->lineRenderIndexEnd);
 
-        for (int i = highlightRenderIndexStart; i <= highlightRenderIndexEnd; i++) {
-            int offsetX = 0;
-            int tempY;
-            int lineWidth, lineHeight;
-            if (i == startLineIndex) {
-                if (inputContext->buffer.arr[i].len - startIndex > 0) {
+        int offsetX = 0;
+        int prevOffsetX = 0;
+        int tempY;
+        int prevLineWidth, prevLineHeight;
+        int lineWidth, lineHeight;
+        int nextLineWidth, nextLineHeight;
+
+        // If the starting index of the highlight doesn't show up in the current view,
+        // then it is necessary to manually initialize prevLineWidth, prevLineHeight, lineWidth,
+        // lineHeight
+        if (highlightRenderIndexStart > startLineIndex) {
+            if (highlightRenderIndexStart - 1 == startLineIndex) {
+                if (inputContext->buffer.arr[startLineIndex].len - startIndex > 0) {
                     TTF_GetStringSize(
                         inputContext->font,
-                        &inputContext->buffer.arr[i].arr[startIndex],
-                        inputContext->buffer.arr[i].len - startIndex,
-                        &lineWidth, &lineHeight);
+                        &inputContext->buffer.arr[startLineIndex].arr[startIndex],
+                        inputContext->buffer.arr[startLineIndex].len - startIndex,
+                        &prevLineWidth, &prevLineHeight);
                 } else {
-                    highlightOffsetY += inputContext->line_spacing * inputContext->buffer.arr[i].renderInfo.len;
-                    continue;
+                    prevLineWidth = 0;
+                    prevLineHeight = 0;
                 }
 
+                if (startIndex > 0) {
+                    TTF_GetStringSize(
+                        inputContext->font,
+                        inputContext->buffer.arr[startLineIndex].arr,
+                        startIndex,
+                        &offsetX, &tempY);
+                }
+            } else {
+                if (inputContext->buffer.arr[highlightRenderIndexStart - 1].len > 0) {
+                    TTF_GetStringSize(
+                        inputContext->font,
+                        inputContext->buffer.arr[highlightRenderIndexStart - 1].arr,
+                        inputContext->buffer.arr[highlightRenderIndexStart - 1].len,
+                        &prevLineWidth, &prevLineHeight);
+                } else {
+                    TTF_GetStringSize(inputContext->font, " ", 1, &prevLineWidth, &prevLineHeight);
+                }
+            }
+
+            if (inputContext->buffer.arr[highlightRenderIndexStart].len > 0) {
+                TTF_GetStringSize(
+                    inputContext->font,
+                    inputContext->buffer.arr[highlightRenderIndexStart].arr,
+                    inputContext->buffer.arr[highlightRenderIndexStart].len,
+                    &lineWidth, &lineHeight);
+            } else {
+                TTF_GetStringSize(inputContext->font, " ", 1, &lineWidth, &lineHeight);
+            }
+        }
+
+        for (int i = highlightRenderIndexStart; i <= highlightRenderIndexEnd; i++) {
+            uint32_t highlightFlags = HIGHLIGHT_TOP_LEFT_NO_BEZEL | HIGHLIGHT_BOTTOM_LEFT_NO_BEZEL;
+            offsetX = 0;
+            if (i == startLineIndex) {
+                highlightFlags = 0;
+                
                 if (startIndex > 0) {
                     TTF_GetStringSize(
                         inputContext->font,
@@ -437,36 +525,124 @@ void DrawInputContext(RenderContext* renderContext, InputContext* inputContext) 
                         startIndex,
                         &offsetX, &tempY);
                 }
-            } else if (i == endLineIndex) {
-                if (endIndex > 0) {
+
+                if (i + 1 < endLineIndex) {
+                    if (inputContext->buffer.arr[i + 1].len > 0) {
+                        TTF_GetStringSize(
+                            inputContext->font,
+                            inputContext->buffer.arr[i + 1].arr,
+                            inputContext->buffer.arr[i + 1].len,
+                            &nextLineWidth, &nextLineHeight);
+                    } else {
+                        TTF_GetStringSize(inputContext->font, " ", 1, &nextLineWidth, &nextLineHeight);
+                    }
+                } else {
+                    if (endIndex > 0) {
+                        TTF_GetStringSize(
+                            inputContext->font,
+                            inputContext->buffer.arr[i + 1].arr,
+                            endIndex,
+                            &nextLineWidth, &nextLineHeight);
+                    } else {
+                        nextLineWidth = 0;
+                        nextLineHeight = inputContext->line_spacing;
+                    }
+                }
+
+                if (inputContext->buffer.arr[i].len - startIndex > 0) {
                     TTF_GetStringSize(
                         inputContext->font,
-                        inputContext->buffer.arr[i].arr,
-                        endIndex,
+                        &inputContext->buffer.arr[i].arr[startIndex],
+                        inputContext->buffer.arr[i].len - startIndex,
                         &lineWidth, &lineHeight);
+                } else {
+                    lineWidth = 0;
+                    lineHeight = inputContext->line_spacing;
+                    goto continue_loop_without_drawing;
+                }
+
+                if (nextLineWidth > offsetX + lineWidth) {
+                    highlightFlags |= HIGHLIGHT_BOTTOM_RIGHT_BEZEL_OUT;
+                } else if (nextLineWidth == offsetX + lineWidth) {
+                    highlightFlags |= HIGHLIGHT_BOTTOM_RIGHT_NO_BEZEL;
+                }
+
+                if (offsetX < nextLineWidth) {
+                    highlightFlags |= HIGHLIGHT_BOTTOM_LEFT_BEZEL_OUT;
+                }
+            } else if (i == endLineIndex) {
+                if (endIndex > 0) {
+                    highlightFlags = 0;
+                    if (prevOffsetX == 0) {
+                        highlightFlags |= HIGHLIGHT_TOP_LEFT_NO_BEZEL;
+                    }
+
+                    if (lineWidth > prevOffsetX && lineWidth < prevOffsetX + prevLineWidth) {
+                        highlightFlags |= HIGHLIGHT_TOP_RIGHT_BEZEL_OUT;
+                    } else if (lineWidth == prevOffsetX + prevLineWidth) {
+                        highlightFlags |= HIGHLIGHT_TOP_RIGHT_NO_BEZEL;
+                    }
                 } else {
                     break;
                 }
             } else {
-                if (inputContext->buffer.arr[i].len > 0) {
+                if (i + 1 < endLineIndex) {
+                    if (inputContext->buffer.arr[i + 1].len > 0) {
+                        TTF_GetStringSize(
+                            inputContext->font,
+                            inputContext->buffer.arr[i + 1].arr,
+                            inputContext->buffer.arr[i + 1].len,
+                            &nextLineWidth, &nextLineHeight);
+                    } else {
+                        TTF_GetStringSize(inputContext->font, " ", 1, &nextLineWidth, &nextLineHeight);
+                    }
+                } else {
                     TTF_GetStringSize(
                         inputContext->font,
-                        inputContext->buffer.arr[i].arr,
-                        inputContext->buffer.arr[i].len,
-                        &lineWidth, &lineHeight);
-                } else {
-                    TTF_GetStringSize(inputContext->font, " ", 1, &lineWidth, &lineHeight);
+                        inputContext->buffer.arr[i + 1].arr,
+                        endIndex,
+                        &nextLineWidth, &nextLineHeight);
+                }
+
+                highlightFlags = HIGHLIGHT_BOTTOM_LEFT_NO_BEZEL;
+                if (prevOffsetX == 0) {
+                    highlightFlags |= HIGHLIGHT_TOP_LEFT_NO_BEZEL;
+                }
+
+                if (lineWidth > prevOffsetX && lineWidth < prevOffsetX + prevLineWidth) {
+                    highlightFlags |= HIGHLIGHT_TOP_RIGHT_BEZEL_OUT;
+                } else if (lineWidth == prevOffsetX + prevLineWidth) {
+                    highlightFlags |= HIGHLIGHT_TOP_RIGHT_NO_BEZEL;
+                }
+
+                if (nextLineWidth > offsetX + lineWidth) {
+                    highlightFlags |= HIGHLIGHT_BOTTOM_RIGHT_BEZEL_OUT;
+                } else if (nextLineWidth == offsetX + lineWidth) {
+                    highlightFlags |= HIGHLIGHT_BOTTOM_RIGHT_NO_BEZEL;
                 }
             }
 
-            DrawRectangle(
+            DrawTextHighlight(
                 renderContext,
                 (float[2]){
                     inputContext->layout.x - inputContext->scrollHorizontalOffset + offsetX,
                     highlightOffsetY - inputContext->scrollVerticalOffset,
                 },
                 (float[2]){lineWidth, inputContext->line_spacing},
-                inputContext->highlightColor);
+                inputContext->highlightColor,
+                inputContext->highlightRadius,
+                highlightFlags);
+
+            continue_loop_without_drawing:
+
+            prevLineWidth = lineWidth;
+            prevLineHeight = lineHeight;
+
+            lineWidth = nextLineWidth;
+            lineHeight = nextLineHeight;
+
+            prevOffsetX = offsetX;
+
             highlightOffsetY += inputContext->line_spacing * inputContext->buffer.arr[i].renderInfo.len;
         }
     }

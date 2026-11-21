@@ -3,6 +3,7 @@ set(BUILTIN_SHADER_SOURCES
     circle.slang
     text.slang
     textcursor.slang
+    texthighlight.slang
 )
 
 set(BUILTIN_SHADER_FILES "")

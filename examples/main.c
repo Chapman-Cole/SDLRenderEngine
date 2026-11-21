@@ -95,7 +95,8 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv) {
     appContext.windowName = "Renderer";
     appContext.deviceName = APP_CONTEXT_DEVICE_DRIVER_AGNOSTIC;
     AppContextInit(&appContext, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY, false, 1'000'000);
-    AppContextSetSwapchainParameters(&appContext, SDL_GPU_SWAPCHAINCOMPOSITION_SDR, SDL_GPU_PRESENTMODE_IMMEDIATE);
+    AppContextSetSwapchainParameters(&appContext, SDL_GPU_SWAPCHAINCOMPOSITION_SDR, SDL_GPU_PRESENTMODE_VSYNC);
+    AppContextSetLatencyEasing(&appContext, 3);
 
     FontRegistryCreate(&fontRegistry, &appContext);
     FontRegistrySet(&fontRegistry, "Hack-Regular15", font_path, 15.0f);
@@ -140,8 +141,8 @@ SDL_AppResult SDL_AppIterate(void* appstate) {
     static int frame_counter = 0;
     static double fps_time_tracker = 0.0;
 
-    fps_counter += 1.0 / appContext.deltaTime;
-    fps_time_tracker += appContext.deltaTime;
+    fps_counter += 1.0 / appContext.frameDeltaTime;
+    fps_time_tracker += appContext.frameDeltaTime;
     frame_counter++;
 
     if (fps_time_tracker >= 0.2) {

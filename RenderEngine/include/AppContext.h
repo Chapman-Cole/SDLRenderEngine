@@ -11,13 +11,13 @@
 #define APP_CONTEXT_DEVICE_DRIVER_DIRECT3D12 "direct3d12"
 #define APP_CONTEXT_DEVICE_DRIVER_AGNOSTIC NULL
 
-#define APP_CONTEXT_BUILTIN_PIPELINES_MAX 12
-
 enum BuiltinPipelineIndex {
     BUILTIN_PIPELINE_RECTANGLE,
     BUILTIN_PIPELINE_CIRCLE,
     BUILTIN_PIPELINE_TEXT,
     BUILTIN_PIPELINE_TEXT_CURSOR,
+    BUILTIN_PIPELINE_TEXT_HIGHLIGHT,
+    BUILTIN_PIPELINE_MAX_PIPELINE_COUNT,
 };
 
 #define APP_CONTEXT_TARGET_FPS_UNLIMITED INT_MAX
@@ -29,7 +29,7 @@ typedef struct AppContext {
     SDL_Window* window;
     SDL_GPUDevice* device;
     TTF_TextEngine* textEngine;
-    SDL_GPUGraphicsPipeline* builtinPipelines[APP_CONTEXT_BUILTIN_PIPELINES_MAX];
+    SDL_GPUGraphicsPipeline* builtinPipelines[BUILTIN_PIPELINE_MAX_PIPELINE_COUNT];
     SDL_GPUSampler* textSampler;
     SDL_GPUShaderFormat shaderFormat;
     float displayScale;
