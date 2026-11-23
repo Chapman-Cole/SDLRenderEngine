@@ -9,6 +9,18 @@ typedef enum TextRenderInfoImageType {
     TEXT_RENDER_INFO_IMAGE_TYPE_COLOR,
 } TextRenderInfoImageType;
 
+typedef struct TextColorSelection {
+    float color[4];
+    int start;
+    int end;
+} TextColorSelection;
+
+typedef struct TextColorSelectionArray {
+    TextColorSelection* arr;
+    size_t len;
+    size_t capacity;
+} TextColorSelectionArray;
+
 typedef struct TextRenderInfoSequence {
     SDL_GPUTexture* atlas;
     GPUBuffer* vertexBuffer;
@@ -50,6 +62,7 @@ typedef enum TextCursorWrapState {
 
 typedef struct TextLine {
     TextRenderInfoArray renderInfo;
+    TextColorSelectionArray colorSelections;
     char* arr;
     size_t len;
     size_t capacity;
@@ -118,6 +131,7 @@ typedef struct InputContext {
     int lineRenderIndexEnd;
     int lineRenderOffsetY;
     bool mouseLeftDown;
+    bool mouseLeftPrevDown;
     int highlightStartIndex;
     int highlightStartLineIndex;
     float cursorBlinkDelay;

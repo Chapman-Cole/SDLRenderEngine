@@ -3,9 +3,29 @@
 
 typedef SDL_FPoint Vec2;
 
+typedef struct Vec4 {
+    union {
+        float x;
+        float r;
+    };
+    union {
+        float y;
+        float g;
+    };
+    union {
+        float z;
+        float b;
+    };
+    union {
+        float w;
+        float a;
+    };
+} Vec4;
+
 typedef struct TextVertex {
     Vec2 point;
     Vec2 tex;
+    Vec4 color;
 } TextVertex;
 
 static inline int generateGPUBuffers(GPUText* renderText, AppContext* appContext) {
@@ -37,7 +57,11 @@ static inline int generateGPUBuffers(GPUText* renderText, AppContext* appContext
         int* indices = indexData.buffer;
 
         for (int i = 0; i < sequence->num_vertices; i++) {
-            vertices[i] = (TextVertex){.point = sequence->xy[i], .tex = sequence->uv[i]};
+            vertices[i] = (TextVertex){
+                .point = sequence->xy[i],
+                .tex = sequence->uv[i],
+                .color = {renderText->color[0], renderText->color[1], renderText->color[2], renderText->color[3]},
+            };
         }
 
         SDL_memcpy(indices, sequence->indices, sequence->num_indices * sizeof(int));

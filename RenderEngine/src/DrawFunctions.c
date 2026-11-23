@@ -48,7 +48,6 @@ typedef struct TextVertexUniform {
 } TextVertexUniform;
 
 typedef struct TextFragmentUniform {
-    float4 color;
     TextRenderInfoImageType imageType;
     float3 pad;
 } TextFragmentUniform;
@@ -211,7 +210,7 @@ void DrawText(RenderContext* renderContext, GPUText* text, float position[2]) {
     SDL_PushGPUVertexUniformData(renderContext->cmdbuf, 0, &vertexUniform, sizeof(vertexUniform));
 
     TextFragmentUniform fragmentUniform = (TextFragmentUniform){
-        .color = (float4){text->color[0], text->color[1], text->color[2], text->color[3]},
+        .imageType = TEXT_RENDER_INFO_IMAGE_TYPE_ALPHA_ONLY,
     };
 
     SDL_PushGPUFragmentUniformData(renderContext->cmdbuf, 0, &fragmentUniform, sizeof(fragmentUniform));
@@ -339,12 +338,6 @@ void DrawInputContext(RenderContext* renderContext, InputContext* inputContext) 
                 TextRenderInfoSequence currSequence = currInfo.sequence.arr[k];
 
                 TextFragmentUniform fragmentUniform = (TextFragmentUniform){
-                    .color = (float4){
-                        inputContext->textColor[0],
-                        inputContext->textColor[1],
-                        inputContext->textColor[2],
-                        inputContext->textColor[3],
-                    },
                     .imageType = currSequence.imageType,
                     .pad = {0},
                 };
@@ -517,7 +510,7 @@ void DrawInputContext(RenderContext* renderContext, InputContext* inputContext) 
             offsetX = 0;
             if (i == startLineIndex) {
                 highlightFlags = 0;
-                
+
                 if (startIndex > 0) {
                     TTF_GetStringSize(
                         inputContext->font,
@@ -633,7 +626,7 @@ void DrawInputContext(RenderContext* renderContext, InputContext* inputContext) 
                 inputContext->highlightRadius,
                 highlightFlags);
 
-            continue_loop_without_drawing:
+        continue_loop_without_drawing:
 
             prevLineWidth = lineWidth;
             prevLineHeight = lineHeight;

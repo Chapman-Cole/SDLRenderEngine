@@ -331,10 +331,10 @@ static inline int AppContextLoadTextPipeline(AppContext* app_context) {
                         .slot = 0,
                         .input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX,
                         .instance_step_rate = 0,
-                        .pitch = 2 * sizeof(SDL_FPoint),
+                        .pitch = 8 * sizeof(float),
                     },
                 },
-                .num_vertex_attributes = 2,
+                .num_vertex_attributes = 3,
                 .vertex_attributes = (SDL_GPUVertexAttribute[]){
                     {
                         .buffer_slot = 0,
@@ -347,6 +347,12 @@ static inline int AppContextLoadTextPipeline(AppContext* app_context) {
                         .format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2,
                         .location = 1,
                         .offset = 2 * sizeof(float),
+                    },
+                    {
+                        .buffer_slot = 0,
+                        .format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4,
+                        .location = 2,
+                        .offset = 4 * sizeof(float),
                     },
                 },
             },

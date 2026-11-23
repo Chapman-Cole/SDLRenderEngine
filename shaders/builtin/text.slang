@@ -3,10 +3,13 @@ struct VertexStageInput {
     float2 pos : TEXCOORD0;
     [[vk::location(1)]]
     float2 uv : TEXCOORD1;
+    [[vk::location(2)]]
+    float4 color : TEXCOORD2;
 };
 
 struct VertexToFragment {
-    float2 fragTex : float2;
+    float2 fragTex;
+    float4 fragColor;
     float4 sv_position : SV_Position;
 };
 
@@ -44,6 +47,7 @@ VertexToFragment vertexMain(VertexStageInput vertexInput) {
     VertexToFragment output;
     output.sv_position = float4(tempPos, 0.0, 1.0);
     output.fragTex = vertexInput.uv;
+    output.fragColor = vertexInput.color;
     return output;
 }
 
@@ -53,7 +57,6 @@ enum FragmentImageType {
 };
 
 struct FragmentUniformData {
-    float4 color;
     FragmentImageType image_type;
     float3 pad;
 };
@@ -70,7 +73,7 @@ FragmentStageOutput fragmentMain(VertexToFragment fragmentInput) : SV_Target {
     // output.color = float4(fragmentUniform.color.rgb, min(fragmentUniform.color.a, atlas.Sample(fragmentInput.fragTex)).a);
     switch (fragmentUniform.image_type) {
     case FragmentImageType::ALPHA_ONLY: {
-        output.color = float4(fragmentUniform.color.rgb, atlas.Sample(fragmentInput.fragTex).a);
+        output.color = fragmentInput.fragColor * atlas.Sample(fragmentInput.fragTex);
     } break;
 
     case FragmentImageType::COLOR: {

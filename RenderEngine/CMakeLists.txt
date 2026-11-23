@@ -32,7 +32,7 @@ find_package(SDL3_ttf REQUIRED)
 
 target_include_directories(RenderEngine PUBLIC SDL3_ttf::SDL3_ttf "include/" ${CMAKE_SOURCE_DIR})
 
-target_link_libraries(RenderEngine PUBLIC SDL3::SDL3 SDL3_ttf::SDL3_ttf PRIVATE Vulkan::Vulkan)
+target_link_libraries(RenderEngine PUBLIC SDL3::SDL3 SDL3_ttf::SDL3_ttf PRIVATE Vulkan::Vulkan utf8proc)
 
 add_dependencies(RenderEngine BuiltinShaders CompiledShaders)
 

@@ -10,7 +10,7 @@
 #ifdef _WIN32
 static char font_path[256] = "C:\\WINDOWS\\FONTS\\SEGUIVAR.TTF";
 #elif defined(__linux__)
-static char font_path[256] = "/usr/share/fonts/source-foundry-hack-fonts/Hack-Regular.ttf";
+static char font_path[256] = "/home/cole/Fonts/Noto_Sans/static/NotoSans-Regular.ttf";
 #endif
 static char fontNameNoExtension[256];
 static bool fontWasUpdated = false;
@@ -100,6 +100,8 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv) {
 
     FontRegistryCreate(&fontRegistry, &appContext);
     FontRegistrySet(&fontRegistry, "Hack-Regular15", font_path, 15.0f);
+    FontRegistrySet(&fontRegistry, "Noto-Sans-Emoji", "/home/cole/Fonts/Noto_Color_Emoji/NotoColorEmoji-Regular.ttf", 15.0f);
+    TTF_AddFallbackFont(FontRegistryGet(&fontRegistry, "Hack-Regular15"), FontRegistryGet(&fontRegistry, "Noto-Sans-Emoji"));
 
     InputContextCreate(&inputContext, &appContext, FontRegistryGet(&fontRegistry, "Hack-Regular15"), (float[4]){1.0, 1.0, 1.0, 1.0f}, (float[4]){1.0, 1.0, 1.0, 1.0f}, (InputContextLayout){.x = 0, .y = 0, .width = 1000, .height = 1000});
     InputContextSetLayoutMode(&inputContext, INPUT_CONTEXT_LAYOUT_MODE_SCROLLABLE);

@@ -9,6 +9,8 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set(CMAKE_C_STANDARD 23)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 
+add_subdirectory(external/utf8proc-2.12.0)
+
 add_subdirectory(shaders)
 
 add_subdirectory(RenderEngine)

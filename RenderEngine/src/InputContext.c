@@ -1,8 +1,8 @@
 #include "InputContext.h"
 #include "DynamicArray.h"
+#include "utf8helpers.h"
 #include <SDL3/SDL_log.h>
 #include <SDL3_ttf/SDL_ttf.h>
-#include <stdbool.h>
 
 #define RGBA_TO_F(r, g, b, a) ((float[4]){(float)(r) / 255.0f, (float)(g) / 255.0f, (float)(b) / 255.0f, (float)(a) / 255.0f})
 
@@ -62,51 +62,70 @@ static inline void text_line_init(TextLine* textLine, InputContext* inputContext
     DYNAMIC_ARRAY_INIT((*textLine));
     text_render_info_array_init(&textLine->renderInfo, inputContext);
     textLine->wrapState = TEXT_CURSOR_WRAP_STATE_UP;
+    DYNAMIC_ARRAY_INIT(textLine->colorSelections);
 }
 
 static inline void text_line_destroy(TextLine* textLine) {
     DYNAMIC_ARRAY_FREE((*textLine));
     text_render_info_array_free(&textLine->renderInfo);
+    DYNAMIC_ARRAY_FREE(textLine->colorSelections);
 }
 
-static inline int get_num_codepoints(char* string, int len_bytes) {
+static inline int get_num_graphemes(char* string, int len_bytes) {
     const char* string_copy = (const char*)string;
     size_t psLen = len_bytes;
 
     int tracker = 0;
-    int numCodePoints = 0;
+    int numGraphemes = 0;
     while (tracker < len_bytes) {
-        size_t psLenCopy = psLen;
-        Uint32 code = SDL_StepUTF8(&string_copy, &psLen);
-        int code_width = psLenCopy - psLen;
+        int code_width = advance_by_grapheme(&string_copy, &psLen);
         tracker += code_width;
-        numCodePoints++;
+        numGraphemes++;
     }
-    return numCodePoints;
+    return numGraphemes;
 }
 
-static inline int get_byte_offset_from_codepoints(char* string, int string_len_bytes, int num_codepoints) {
+static inline int get_byte_offset_from_graphemes(char* string, int string_len_bytes, int num_graphemes) {
     const char* string_copy = (const char*)string;
     size_t psLen = string_len_bytes;
 
     int numBytes = 0;
-    int codePointCount = 0;
-    while (codePointCount < num_codepoints && numBytes < string_len_bytes) {
-        size_t psLenCopy = psLen;
-        Uint32 code = SDL_StepUTF8(&string_copy, &psLen);
-        int code_width = psLenCopy - psLen;
+    int graphemeCount = 0;
+    while (graphemeCount < num_graphemes && numBytes < string_len_bytes) {
+        int code_width = advance_by_grapheme(&string_copy, &psLen);
         numBytes += code_width;
-        codePointCount++;
+        graphemeCount++;
     }
     return numBytes;
 }
 
+typedef SDL_FPoint Vec2;
+typedef struct Vec4 {
+    union {
+        float x;
+        float r;
+    };
+    union {
+        float y;
+        float g;
+    };
+    union {
+        float z;
+        float b;
+    };
+    union {
+        float w;
+        float a;
+    };
+} Vec4;
+
 typedef struct TextVertex {
-    SDL_FPoint point;
-    SDL_FPoint tex;
+    Vec2 point;
+    Vec2 tex;
+    Vec4 color;
 } TextVertex;
 
-static inline int InputContextGenerateGPUBuffersForLine(AppContext* app_context, TextRenderInfo* renderInfo) {
+static inline int InputContextGenerateGPUBuffersForLine(AppContext* app_context, TextRenderInfo* renderInfo, float baseColor[4]) {
     for (size_t i = 0; i < renderInfo->sequence.len; i++) {
         GPUBuffer_unref(renderInfo->sequence.arr[i].vertexBuffer);
         GPUBuffer_unref(renderInfo->sequence.arr[i].indexBuffer);
@@ -154,7 +173,11 @@ static inline int InputContextGenerateGPUBuffersForLine(AppContext* app_context,
         int* indices = indexData.buffer;
 
         for (int i = 0; i < sequence->num_vertices; i++) {
-            vertices[i] = (TextVertex){.point = sequence->xy[i], .tex = sequence->uv[i]};
+            vertices[i] = (TextVertex){
+                .point = sequence->xy[i],
+                .tex = sequence->uv[i],
+                .color = {baseColor[0], baseColor[1], baseColor[2], baseColor[3]},
+            };
         }
         SDL_memcpy(indices, sequence->indices, sequence->num_indices * sizeof(int));
 
@@ -232,8 +255,8 @@ static inline StringSliceArray get_line_text_wrap_slice_array(InputContext* inpu
                     TTF_GetStringSize(inputContext->font, totalSlice.string, totalSlice.len, &substringWidth, &substringHeight);
                     int prevSubstringWidth = substringWidth;
 
-                    int estimatedNumCodepoints = substringWidth / TTF_GetFontHeight(inputContext->font);
-                    int byteOffsetTracker = get_byte_offset_from_codepoints(totalSlice.string, totalSlice.len, estimatedNumCodepoints);
+                    int estimatedNumGraphemes = substringWidth / TTF_GetFontHeight(inputContext->font);
+                    int byteOffsetTracker = get_byte_offset_from_graphemes(totalSlice.string, totalSlice.len, estimatedNumGraphemes);
                     int prevByteOffsetTracker = byteOffsetTracker;
                     const char* substringTracker = &totalSlice.string[byteOffsetTracker];
 
@@ -335,8 +358,8 @@ static inline StringSliceArray get_line_text_wrap_slice_array(InputContext* inpu
                     TTF_GetStringSize(inputContext->font, totalSlice.string, totalSlice.len, &substringWidth, &substringHeight);
                     int prevSubstringWidth = substringWidth;
 
-                    int estimatedNumCodepoints = substringWidth / TTF_GetFontHeight(inputContext->font);
-                    int byteOffsetTracker = get_byte_offset_from_codepoints(totalSlice.string, totalSlice.len, estimatedNumCodepoints);
+                    int estimatedNumGraphemes = substringWidth / TTF_GetFontHeight(inputContext->font);
+                    int byteOffsetTracker = get_byte_offset_from_graphemes(totalSlice.string, totalSlice.len, estimatedNumGraphemes);
                     int prevByteOffsetTracker = byteOffsetTracker;
                     const char* substringTracker = &totalSlice.string[byteOffsetTracker];
                     for (;;) {
@@ -440,7 +463,7 @@ int InputContextCreate(InputContext* inputContext, AppContext* appContext, TTF_F
     inputContext->lineRenderIndexEnd = 0;
 
     inputContext->tabWidth = 5;
-    inputContext->highlightRadius = 0.0f;
+    inputContext->highlightRadius = 6.0f;
 
     inputContext->app_context = appContext;
     inputContext->layout = layout;
@@ -597,41 +620,33 @@ static inline void InputContextCalculateBufferPosFromMousePos(InputContext* inpu
         return;
     }
 
-    int estimatedNumCodepoints = (int)SDL_lroundf((float)translatedX / (float)TTF_GetFontHeight(inputContext->font));
-    int byteOffsetTracker = get_byte_offset_from_codepoints(currString, currStringLen, estimatedNumCodepoints);
+    int estimatedNumGraphemes = (int)SDL_lroundf((float)translatedX / (float)TTF_GetFontHeight(inputContext->font));
+    int byteOffsetTracker = get_byte_offset_from_graphemes(currString, currStringLen, estimatedNumGraphemes);
     int prevByteOffsetTracker = byteOffsetTracker;
-    const char* substringTracker = &currString[byteOffsetTracker];
-
-    if (byteOffsetTracker == 0) {
-        *cursorLine = currLineIndex;
-        *cursorIndex = byteOffsetTracker;
-        inputContext->flags |= INPUT_CONTEXT_CURSOR_WAS_MODIFIED;
-        return;
-    }
 
     int lineWidth, lineHeight;
-    TTF_GetStringSize(inputContext->font, currString, byteOffsetTracker, &lineWidth, &lineHeight);
+    if (byteOffsetTracker > 0) {
+        TTF_GetStringSize(inputContext->font, currString, byteOffsetTracker, &lineWidth, &lineHeight);
+    } else {
+        lineWidth = 0;
+        lineHeight = 0;
+    }
     int prevLineWidth = lineWidth;
 
     for (;;) {
-        prevLineWidth = lineWidth;
-        prevByteOffsetTracker = byteOffsetTracker;
         if (lineWidth < translatedX) {
             size_t psLen = currStringLen - byteOffsetTracker;
-            size_t psLenCopy = psLen;
-            const char* stringCopy = currString;
-            Uint32 code = SDL_StepUTF8(&stringCopy, &psLen);
-            Uint32 code_width = (Uint32)(psLenCopy - psLen);
+            const char* stringCopy = &currString[byteOffsetTracker];
+            Uint32 code_width = advance_by_grapheme(&stringCopy, &psLen);
             byteOffsetTracker += code_width;
             TTF_GetStringSize(inputContext->font, currString, byteOffsetTracker, &lineWidth, &lineHeight);
         } else if (lineWidth > translatedX) {
-            const char* substringTrackerCopy = substringTracker;
-            Uint32 code = SDL_StepBackUTF8((const char*)currString, &substringTracker);
-            Uint32 code_width = (Uint32)(substringTrackerCopy - substringTracker);
-            byteOffsetTracker -= code_width;
-            if (byteOffsetTracker <= 0) {
+            const char* substringTracker = &currString[byteOffsetTracker];
+            Uint32 code_width = step_back_by_grapheme((const char*)currString, &substringTracker);
+            if (byteOffsetTracker - code_width <= 0) {
                 break;
             }
+            byteOffsetTracker -= code_width;
             TTF_GetStringSize(inputContext->font, currString, byteOffsetTracker, &lineWidth, &lineHeight);
         } else {
             break;
@@ -644,6 +659,9 @@ static inline void InputContextCalculateBufferPosFromMousePos(InputContext* inpu
             }
             break;
         }
+
+        prevLineWidth = lineWidth;
+        prevByteOffsetTracker = byteOffsetTracker;
     }
 
     *cursorLine = currLineIndex;
@@ -721,8 +739,7 @@ int InputContextProcessEvent(InputContext* inputContext, SDL_Event* event) {
                 } else if (inputContext->cursorIndex > 0) {
                     const char* indexStr = &inputContext->buffer.arr[inputContext->cursorLine].arr[inputContext->cursorIndex];
                     const char* indexStrCopy = indexStr;
-                    Uint32 code = SDL_StepBackUTF8(inputContext->buffer.arr[inputContext->cursorLine].arr, &indexStr);
-                    Uint32 code_width = (Uint32)(indexStrCopy - indexStr);
+                    Uint32 code_width = step_back_by_grapheme(inputContext->buffer.arr[inputContext->cursorLine].arr, &indexStr);
 
                     DYNAMIC_ARRAY_REMOVE_SELECTION(inputContext->buffer.arr[inputContext->cursorLine], inputContext->cursorIndex - code_width, code_width);
                     inputContext->cursorIndex -= code_width;
@@ -828,8 +845,7 @@ int InputContextProcessEvent(InputContext* inputContext, SDL_Event* event) {
 
         case SDLK_LEFT: {
             const char* indexStr = &inputContext->buffer.arr[inputContext->cursorLine].arr[inputContext->cursorIndex];
-            const char* indexStrCopy = indexStr;
-            Uint32 code = SDL_StepBackUTF8(inputContext->buffer.arr[inputContext->cursorLine].arr, &indexStr);
+            Uint32 grapheme_width = step_back_by_grapheme(inputContext->buffer.arr[inputContext->cursorLine].arr, &indexStr);
 
             if (inputContext->layoutMode == INPUT_CONTEXT_LAYOUT_MODE_WRAP) {
                 if (
@@ -843,9 +859,9 @@ int InputContextProcessEvent(InputContext* inputContext, SDL_Event* event) {
                 }
             }
 
-            inputContext->cursorIndex -= (Uint32)(indexStrCopy - indexStr);
+            inputContext->cursorIndex -= grapheme_width;
 
-            if ((Uint32)(indexStrCopy - indexStr) == 0) {
+            if (grapheme_width == 0) {
                 inputContext->cursorLine--;
                 if (inputContext->cursorLine < 0) {
                     inputContext->cursorLine = 0;
@@ -860,8 +876,7 @@ int InputContextProcessEvent(InputContext* inputContext, SDL_Event* event) {
         case SDLK_RIGHT: {
             const char* start = &inputContext->buffer.arr[inputContext->cursorLine].arr[inputContext->cursorIndex];
             size_t psLen = inputContext->buffer.arr[inputContext->cursorLine].len - inputContext->cursorIndex;
-            size_t psLenCopy = psLen;
-            Uint32 code = SDL_StepUTF8(&start, &psLen);
+            Uint32 grapheme_width = advance_by_grapheme(&start, &psLen);
 
             if (inputContext->layoutMode == INPUT_CONTEXT_LAYOUT_MODE_WRAP) {
                 if (
@@ -875,8 +890,8 @@ int InputContextProcessEvent(InputContext* inputContext, SDL_Event* event) {
                 }
             }
 
-            inputContext->cursorIndex += psLenCopy - psLen;
-            if (psLenCopy - psLen == 0) {
+            inputContext->cursorIndex += grapheme_width;
+            if (grapheme_width == 0) {
                 inputContext->cursorLine++;
                 if (inputContext->cursorLine >= inputContext->buffer.len) {
                     inputContext->cursorLine = inputContext->buffer.len - 1;
@@ -894,15 +909,15 @@ int InputContextProcessEvent(InputContext* inputContext, SDL_Event* event) {
                 inputContext->cursorIndex = 0;
                 inputContext->cursorLine = 0;
             } else {
-                int prevLineCodePoints = get_num_codepoints(inputContext->buffer.arr[inputContext->cursorLine + 1].arr, inputContext->cursorIndex);
-                int currLineCodePoints = get_num_codepoints(inputContext->buffer.arr[inputContext->cursorLine].arr, inputContext->buffer.arr[inputContext->cursorLine].len);
-                if (prevLineCodePoints >= currLineCodePoints) {
+                int prevLineGraphemes = get_num_graphemes(inputContext->buffer.arr[inputContext->cursorLine + 1].arr, inputContext->cursorIndex);
+                int currLineGraphemes = get_num_graphemes(inputContext->buffer.arr[inputContext->cursorLine].arr, inputContext->buffer.arr[inputContext->cursorLine].len);
+                if (prevLineGraphemes >= currLineGraphemes) {
                     inputContext->cursorIndex = inputContext->buffer.arr[inputContext->cursorLine].len;
                 } else {
-                    inputContext->cursorIndex = get_byte_offset_from_codepoints(
+                    inputContext->cursorIndex = get_byte_offset_from_graphemes(
                         inputContext->buffer.arr[inputContext->cursorLine].arr,
                         inputContext->buffer.arr[inputContext->cursorLine].len,
-                        prevLineCodePoints);
+                        prevLineGraphemes);
                 }
             }
 
@@ -915,15 +930,15 @@ int InputContextProcessEvent(InputContext* inputContext, SDL_Event* event) {
                 inputContext->cursorLine = inputContext->buffer.len - 1;
                 inputContext->cursorIndex = inputContext->buffer.arr[inputContext->cursorLine].len;
             } else if (inputContext->cursorLine > 0) {
-                int prevLineCodePoints = get_num_codepoints(inputContext->buffer.arr[inputContext->cursorLine - 1].arr, inputContext->cursorIndex);
-                int currLineCodePoints = get_num_codepoints(inputContext->buffer.arr[inputContext->cursorLine].arr, inputContext->buffer.arr[inputContext->cursorLine].len);
-                if (prevLineCodePoints >= currLineCodePoints) {
+                int prevLineGraphemes = get_num_graphemes(inputContext->buffer.arr[inputContext->cursorLine - 1].arr, inputContext->cursorIndex);
+                int currLineGraphemes = get_num_graphemes(inputContext->buffer.arr[inputContext->cursorLine].arr, inputContext->buffer.arr[inputContext->cursorLine].len);
+                if (prevLineGraphemes >= currLineGraphemes) {
                     inputContext->cursorIndex = inputContext->buffer.arr[inputContext->cursorLine].len;
                 } else {
-                    inputContext->cursorIndex = get_byte_offset_from_codepoints(
+                    inputContext->cursorIndex = get_byte_offset_from_graphemes(
                         inputContext->buffer.arr[inputContext->cursorLine].arr,
                         inputContext->buffer.arr[inputContext->cursorLine].len,
-                        prevLineCodePoints);
+                        prevLineGraphemes);
                 }
             }
 
@@ -1096,6 +1111,16 @@ int InputContextProcessEvent(InputContext* inputContext, SDL_Event* event) {
                 inputContext->highlightStartIndex = 0;
                 inputContext->cursorLine = inputContext->buffer.len - 1;
                 inputContext->cursorIndex = inputContext->buffer.arr[inputContext->cursorLine].len;
+
+                inputContext->cursorX = 0;
+                if (inputContext->buffer.arr[inputContext->buffer.len - 1].len > 0) {
+                    TTF_GetStringSize(
+                        inputContext->font,
+                        inputContext->buffer.arr[inputContext->buffer.len - 1].arr,
+                        inputContext->buffer.arr[inputContext->buffer.len - 1].len,
+                        &inputContext->cursorX, &inputContext->cursorY);
+                }
+                inputContext->cursorY = (inputContext->buffer.len - 1) * inputContext->line_spacing;
             }
         } break;
 
@@ -1144,13 +1169,12 @@ int InputContextProcessEvent(InputContext* inputContext, SDL_Event* event) {
                 SDL_StopTextInput(inputContext->app_context->window);
                 inputContext->inputContextHasFocus = false;
             } else {
+                // The mouse's buffer position will be automatically calculated at the start of
+                // InputContextRefresh
+                inputContext->mouseLeftPrevDown = false;
                 SDL_StartTextInput(inputContext->app_context->window);
-                InputContextCalculateBufferPosFromMousePos(inputContext, &inputContext->cursorLine, &inputContext->cursorIndex);
                 inputContext->inputContextHasFocus = true;
             }
-
-            inputContext->highlightStartIndex = inputContext->cursorIndex;
-            inputContext->highlightStartLineIndex = inputContext->cursorLine;
 
             inputContext->flags |= INPUT_CONTEXT_CURSOR_WAS_MODIFIED;
         }
@@ -1229,7 +1253,7 @@ static inline void InputContextUpdateLine(InputContext* inputContext, int index,
             TTF_SetTextString(currInfo->text, lineSlices.arr[j].string, lineSlices.arr[j].len);
         }
         TTF_GetTextSize(currInfo->text, &currInfo->textWidth, &currInfo->textHeight);
-        InputContextGenerateGPUBuffersForLine(inputContext->app_context, currInfo);
+        InputContextGenerateGPUBuffersForLine(inputContext->app_context, currInfo, inputContext->textColor);
     }
 
     if (inputContext->layoutMode == INPUT_CONTEXT_LAYOUT_MODE_WRAP) {
@@ -1254,6 +1278,11 @@ static inline void InputContextUpdateLine(InputContext* inputContext, int index,
 int InputContextRefresh(InputContext* inputContext) {
     if (inputContext->mouseLeftDown && inputContext->inputContextHasFocus) {
         InputContextCalculateBufferPosFromMousePos(inputContext, &inputContext->cursorLine, &inputContext->cursorIndex);
+        if (inputContext->mouseLeftPrevDown == false) {
+            inputContext->highlightStartLineIndex = inputContext->cursorLine;
+            inputContext->highlightStartIndex = inputContext->cursorIndex;
+            inputContext->mouseLeftPrevDown = true;
+        }
         inputContext->flags |= INPUT_CONTEXT_CURSOR_WAS_MODIFIED;
     }
 
@@ -1382,11 +1411,12 @@ int InputContextRefresh(InputContext* inputContext) {
             if (inputContext->cursorX - inputContext->scrollHorizontalOffset < 0) {
                 const char* string_copy = &inputContext->buffer.arr[inputContext->cursorLine].arr[inputContext->cursorIndex];
                 size_t psLen = inputContext->buffer.arr[inputContext->cursorLine].len - inputContext->cursorIndex;
-                Uint32 code = SDL_StepUTF8(&string_copy, &psLen);
-                char buff[5] = {0};
-                SDL_UCS4ToUTF8(code, buff);
+
+                const char* buff = string_copy;
+                Uint32 code_width = advance_by_grapheme(&string_copy, &psLen);
                 int codeWidth, codeHeight;
-                TTF_GetStringSize(inputContext->font, buff, 0, &codeWidth, &codeHeight);
+                TTF_GetStringSize(inputContext->font, buff, code_width, &codeWidth, &codeHeight);
+
                 InputContextSetHorizontalScrollOffset(inputContext, inputContext->scrollHorizontalOffset - codeWidth);
 
                 if (inputContext->cursorX - inputContext->scrollHorizontalOffset < 0) {
@@ -1396,11 +1426,10 @@ int InputContextRefresh(InputContext* inputContext) {
                 UpdateRenderIndexBounds(inputContext);
             } else if (inputContext->cursorX - inputContext->scrollHorizontalOffset > inputContext->layout.width) {
                 const char* string_copy = &inputContext->buffer.arr[inputContext->cursorLine].arr[inputContext->cursorIndex];
-                Uint32 code = SDL_StepBackUTF8((const char*)inputContext->buffer.arr[inputContext->cursorLine].arr, &string_copy);
-                char buff[5] = {0};
-                SDL_UCS4ToUTF8(code, buff);
+                Uint32 code_width = step_back_by_grapheme((const char*)inputContext->buffer.arr[inputContext->cursorLine].arr, &string_copy);
+
                 int codeWidth, codeHeight;
-                TTF_GetStringSize(inputContext->font, buff, 0, &codeWidth, &codeHeight);
+                TTF_GetStringSize(inputContext->font, string_copy, code_width, &codeWidth, &codeHeight);
                 InputContextSetHorizontalScrollOffset(inputContext, inputContext->scrollHorizontalOffset + codeWidth);
 
                 if (inputContext->cursorX - inputContext->scrollHorizontalOffset > inputContext->layout.width) {
