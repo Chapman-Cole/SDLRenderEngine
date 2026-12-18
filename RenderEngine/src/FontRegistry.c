@@ -19,29 +19,22 @@ static Uint32 fnv1a_hash(const char* identifier) {
 }
 
 int FontRegistrySet(FontRegistry* registry, const char* identifier, const char* path, float pts) {
-    TTF_Font* font_existance_test = FontRegistryGet(registry, identifier);
+    TEXTAPI_Font* font_existance_test = FontRegistryGet(registry, identifier);
     if (font_existance_test != NULL) {
         return 0;
     }
 
     Uint32 index = fnv1a_hash(identifier) & (FONT_REGISTRY_HASHMAP_LEN - 1);
 
-    SDL_PropertiesID fontProps = SDL_CreateProperties();
-    SDL_SetStringProperty(fontProps, TTF_PROP_FONT_CREATE_FILENAME_STRING, path);
-    SDL_SetFloatProperty(fontProps, TTF_PROP_FONT_CREATE_SIZE_FLOAT, pts);
-    SDL_SetNumberProperty(fontProps, TTF_PROP_FONT_CREATE_HORIZONTAL_DPI_NUMBER, 96 * registry->appContext->displayScale);
-    SDL_SetNumberProperty(fontProps, TTF_PROP_FONT_CREATE_VERTICAL_DPI_NUMBER, 96 * registry->appContext->displayScale);
-
-    TTF_Font* font = TTF_OpenFontWithProperties(fontProps);
+    TEXTAPI_Font* font = TEXTAPI_LoadFont(registry->appContext->textContext, path, 0, pts, 96 * registry->appContext->displayScale, 96 * registry->appContext->displayScale);
     if (font == NULL) {
         SDL_Log("Font registry failed to open font %s: %s", path, SDL_GetError());
     }
-    SDL_DestroyProperties(fontProps);
 
     Uint32 entryIdentifierLen = SDL_strlen(identifier);
     char* entryIdentifier = SDL_malloc(entryIdentifierLen * sizeof(char));
     if (entryIdentifier == NULL) {
-        TTF_CloseFont(font);
+        TEXTAPI_CloseFont(font);
         SDL_Log("Failed to allocate memory for entryIdentifier: %s", SDL_GetError());
         return -1;
     }
@@ -50,7 +43,7 @@ int FontRegistrySet(FontRegistry* registry, const char* identifier, const char* 
         registry->hashmap[index].capacity = BUCKET_GROW_AMOUNT;
         registry->hashmap[index].arr = SDL_malloc(registry->hashmap[index].capacity * sizeof(FontRegistryEntry));
         if (registry->hashmap[index].arr == NULL) {
-            TTF_CloseFont(font);
+            TEXTAPI_CloseFont(font);
             SDL_free(entryIdentifier);
             SDL_Log("Failed to allocate memory for a font registry bucket: %s", SDL_GetError());
             return -1;
@@ -65,7 +58,7 @@ int FontRegistrySet(FontRegistry* registry, const char* identifier, const char* 
         // Look to see if the key has already been added
         for (Uint32 i = 0; i < registry->hashmap[index].len; i++) {
             if (SDL_strcmp(identifier, registry->hashmap[index].arr[i].identifier) == 0) {
-                TTF_CloseFont(registry->hashmap[index].arr[i].font);
+                TEXTAPI_CloseFont(registry->hashmap[index].arr[i].font);
                 SDL_free(registry->hashmap[index].arr[i].identifier);
                 registry->hashmap[index].arr[i] = (FontRegistryEntry){
                     .font = font,
@@ -80,7 +73,7 @@ int FontRegistrySet(FontRegistry* registry, const char* identifier, const char* 
             registry->hashmap[index].capacity += BUCKET_GROW_AMOUNT;
             void* temp_ptr = SDL_realloc(registry->hashmap[index].arr, registry->hashmap[index].capacity * sizeof(FontRegistryEntry));
             if (temp_ptr == NULL) {
-                TTF_CloseFont(font);
+                TEXTAPI_CloseFont(font);
                 SDL_free(entryIdentifier);
                 SDL_Log("Failed to re-allocate memory when adding to FontRegistry: %s", SDL_GetError());
                 return -1;
@@ -99,7 +92,7 @@ int FontRegistrySet(FontRegistry* registry, const char* identifier, const char* 
     return 0;
 }
 
-TTF_Font* FontRegistryGet(FontRegistry* registry, const char* identifier) {
+TEXTAPI_Font* FontRegistryGet(FontRegistry* registry, const char* identifier) {
     Uint32 index = fnv1a_hash(identifier) & (FONT_REGISTRY_HASHMAP_LEN - 1);
 
     if (registry->hashmap[index].len == 1) {
@@ -119,7 +112,7 @@ int FontRegistryRemove(FontRegistry* registry, const char* identifier) {
     Uint32 index = fnv1a_hash(identifier) & (FONT_REGISTRY_HASHMAP_LEN - 1);
 
     if (registry->hashmap[index].len == 1) {
-        TTF_CloseFont(registry->hashmap[index].arr[0].font);
+        TEXTAPI_CloseFont(registry->hashmap[index].arr[0].font);
         SDL_free(registry->hashmap[index].arr[0].identifier);
 
         registry->hashmap[index].len--;
@@ -130,7 +123,7 @@ int FontRegistryRemove(FontRegistry* registry, const char* identifier) {
         int64_t removeIndex = -1;
         for (Uint32 i = 0; i < registry->hashmap[index].len; i++) {
             if (SDL_strcmp(identifier, registry->hashmap[index].arr[i].identifier) == 0) {
-                TTF_CloseFont(registry->hashmap[index].arr[i].font);
+                TEXTAPI_CloseFont(registry->hashmap[index].arr[i].font);
                 SDL_free(registry->hashmap[index].arr[i].identifier);
                 removeIndex = i;
                 break;
@@ -175,7 +168,7 @@ int FontRegistryDestroy(FontRegistry* registry) {
     for (Uint32 i = 0; i < FONT_REGISTRY_HASHMAP_LEN; i++) {
         if (registry->hashmap[i].len > 0) {
             for (Uint32 j = 0; j < registry->hashmap[i].len; j++) {
-                TTF_CloseFont(registry->hashmap[i].arr[j].font);
+                TEXTAPI_CloseFont(registry->hashmap[i].arr[j].font);
                 SDL_free(registry->hashmap[i].arr[j].identifier);
             }
             SDL_free(registry->hashmap[i].arr);
@@ -205,7 +198,7 @@ FontRegistryKey FontRegistryGenKey(FontRegistry* registry, const char* identifie
     return 0;
 }
 
-TTF_Font* FontRegistryGetWithKey(FontRegistry* registry, FontRegistryKey key) {
+TEXTAPI_Font* FontRegistryGetWithKey(FontRegistry* registry, FontRegistryKey key) {
     uint8_t hashmapArrayIndex = key & 255; // Lower 8 bits
     uint8_t bucketIndex = key >> 8;
 

@@ -4,6 +4,7 @@ set(BUILTIN_SHADER_SOURCES
     text.slang
     textcursor.slang
     texthighlight.slang
+    texturequad.slang
 )
 
 set(BUILTIN_SHADER_FILES "")

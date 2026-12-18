@@ -10,6 +10,7 @@ add_library(RenderEngine STATIC
     src/MemoryArena.c
     src/MemoryHeap.c
     src/HashMap.c
+    src/TextAPI.c
  )
 
 if (ENABLE_ASAN)
@@ -30,9 +31,11 @@ find_package(Vulkan REQUIRED)
 # Find SDL_ttf on system path
 find_package(SDL3_ttf REQUIRED)
 
+find_package(Freetype REQUIRED)
+
 target_include_directories(RenderEngine PUBLIC SDL3_ttf::SDL3_ttf "include/" ${CMAKE_SOURCE_DIR})
 
-target_link_libraries(RenderEngine PUBLIC SDL3::SDL3 SDL3_ttf::SDL3_ttf PRIVATE Vulkan::Vulkan utf8proc)
+target_link_libraries(RenderEngine PUBLIC SDL3::SDL3 SDL3_ttf::SDL3_ttf PRIVATE Vulkan::Vulkan utf8proc Freetype::Freetype)
 
 add_dependencies(RenderEngine BuiltinShaders CompiledShaders)
 

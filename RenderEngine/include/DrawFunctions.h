@@ -3,6 +3,7 @@
 
 #include "GPUText.h"
 #include "RenderContext.h"
+#include "GPUTexture.h"
 
 // Position refers to the top left corner of the rectangle. Both the position and size
 // parameters should be in pixels.
@@ -27,5 +28,7 @@ void DrawInputContext(RenderContext* renderContext, InputContext* inputContext);
 #define HIGHLIGHT_BOTTOM_LEFT_NO_BEZEL (1 << 6)
 #define HIGHLIGHT_BOTTOM_RIGHT_NO_BEZEL (1 << 7)
 void DrawTextHighlight(RenderContext* renderContext, float position[2], float size[2], float color[4], float cornerRadius, uint32_t flags);
+
+void DrawTextureQuad(RenderContext* renderContext, float position[2], float size[2], GPUTexture* texture, SDL_GPUSampler* sampler);
 
 #endif

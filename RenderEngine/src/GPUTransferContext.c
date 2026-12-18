@@ -4,6 +4,11 @@
 
 #define TRANSFER_BUFFER_SIZE 500'000
 
+#define BASE_UPLOAD_ALIGNMENT 16
+
+#define ALIGN_POINTER(ptr, alignAmount) \
+    ((uintptr_t)(ptr) & (alignAmount - 1)) == 0 ? (ptr) : (typeof(ptr))((uintptr_t)(ptr) - ((uintptr_t)(ptr) & (alignAmount - 1)) + alignAmount)
+
 int GPUTransferContextCreate(GPUTransferContext* transferContext, SDL_GPUDevice* device, size_t arenaSize) {
     MemoryArena_create(&transferContext->dataStagingArena, arenaSize);
 
@@ -22,14 +27,28 @@ int GPUTransferContextCreate(GPUTransferContext* transferContext, SDL_GPUDevice*
 
     if (tbInfo.transferBuffer == NULL) {
         SDL_Log("Failed to allocate memory for transfer buffer: %s", SDL_GetError());
-        return -1;
+        return false;
     }
 
     DYNAMIC_ARRAY_APPEND(transferContext->transferBuffers, tbInfo);
 
     DYNAMIC_ARRAY_INIT(transferContext->contextInfo);
     transferContext->device = device;
-    return 0;
+
+    const char* deviceDriverName = SDL_GetGPUDeviceDriver(device);
+    if (deviceDriverName == NULL) {
+        SDL_Log("Failed to get device driver name during creation of gpu transfer context: %s.\nSettings base alignment to 512 bytes for safety", SDL_GetError());
+        transferContext->baseTextureAlignment = 512;
+    }
+
+    if (SDL_strcmp(deviceDriverName, "direct3d12") == 0) {
+        // Direct3d12 requires that the offset of gpu textures be 512 byte aligned
+        transferContext->baseTextureAlignment = 512;
+    } else {
+        transferContext->baseTextureAlignment = 16;
+    }
+
+    return true;
 }
 
 int GPUTransferContextDestroy(GPUTransferContext* transferContext) {
@@ -40,7 +59,10 @@ int GPUTransferContextDestroy(GPUTransferContext* transferContext) {
     }
 
     for (int i = 0; i < transferContext->contextInfo.len; i++) {
-        GPUBuffer_unref(transferContext->contextInfo.arr[i].gpuBuffer);
+        if (transferContext->contextInfo.arr[i].type == TRANSFER_CONTEXT_INFO_TYPE_GPU_BUFFER)
+            GPUBuffer_unref(transferContext->contextInfo.arr[i].bufferInfo.gpuBuffer);
+        else if (transferContext->contextInfo.arr[i].type == TRANSFER_CONTEXT_INFO_TYPE_GPU_TEXTURE)
+            GPUTexture_unref(transferContext->contextInfo.arr[i].textureInfo.gpuTexture);
     }
 
     DYNAMIC_ARRAY_FREE(transferContext->transferBuffers);
@@ -48,7 +70,7 @@ int GPUTransferContextDestroy(GPUTransferContext* transferContext) {
     return 0;
 }
 
-int GPUTransferContextSubmit(GPUTransferContext* transferContext) {
+int GPUTransferContextSubmit(GPUTransferContext* transferContext, SDL_GPUFence** fence) {
     if (transferContext->contextInfo.len == 0) {
         return 0;
     }
@@ -79,7 +101,10 @@ int GPUTransferContextSubmit(GPUTransferContext* transferContext) {
             );
         }
 
-        SDL_memcpy((uint8_t*)transfer_data + currInfo.tbOffset, currInfo.data, currInfo.dataSize);
+        if (currInfo.type == TRANSFER_CONTEXT_INFO_TYPE_GPU_BUFFER)
+            SDL_memcpy((uint8_t*)transfer_data + currInfo.tbOffset, currInfo.bufferInfo.data, currInfo.bufferInfo.dataSize);
+        else if (currInfo.type == TRANSFER_CONTEXT_INFO_TYPE_GPU_TEXTURE)
+            SDL_memcpy((uint8_t*)transfer_data + currInfo.tbOffset, currInfo.textureInfo.pixels, currInfo.textureInfo.pixels_buff_len);
     }
 
     SDL_UnmapGPUTransferBuffer(
@@ -98,30 +123,67 @@ int GPUTransferContextSubmit(GPUTransferContext* transferContext) {
         TransferContextInfo currInfo = transferContext->contextInfo.arr[i];
         SDL_GPUTransferBuffer* transferBuffer = transferContext->transferBuffers.arr[currInfo.tbIndex].transferBuffer;
 
-        SDL_UploadToGPUBuffer(
-            copypass,
-            &(SDL_GPUTransferBufferLocation){
-                .transfer_buffer = transferBuffer,
-                .offset = currInfo.tbOffset,
-            },
-            &(SDL_GPUBufferRegion){
-                .buffer = currInfo.gpuBuffer->buffer,
-                .offset = currInfo.gpuBufferOffset,
-                .size = currInfo.dataSize,
-            },
-            true // enable cycling so that in case the gpu buffer is actively bound
-        );
+        if (currInfo.type == TRANSFER_CONTEXT_INFO_TYPE_GPU_BUFFER) {
+            // If the refcount is 1, that means the transfer context is the only thing referencing it,
+            // and therefore it is safe to not upload and simply free it at the end of the function
+            if (currInfo.bufferInfo.gpuBuffer->refCount > 1) {
+                SDL_UploadToGPUBuffer(
+                    copypass,
+                    &(SDL_GPUTransferBufferLocation){
+                        .transfer_buffer = transferBuffer,
+                        .offset = currInfo.tbOffset,
+                    },
+                    &(SDL_GPUBufferRegion){
+                        .buffer = currInfo.bufferInfo.gpuBuffer->buffer,
+                        .offset = currInfo.bufferInfo.gpuBufferOffset,
+                        .size = currInfo.bufferInfo.dataSize,
+                    },
+                    currInfo.enableCycling);
+            }
+        } else if (currInfo.type == TRANSFER_CONTEXT_INFO_TYPE_GPU_TEXTURE) {
+            // Same reasoning as above
+            if (currInfo.textureInfo.gpuTexture->refCount > 1) {
+                SDL_UploadToGPUTexture(
+                    copypass,
+                    &(SDL_GPUTextureTransferInfo){
+                        .transfer_buffer = transferBuffer,
+                        .offset = currInfo.tbOffset,
+                        .pixels_per_row = currInfo.textureInfo.textureUploadInfo.src_pixels_per_row,
+                        .rows_per_layer = currInfo.textureInfo.textureUploadInfo.src_rows_per_layer,
+                    },
+                    &(SDL_GPUTextureRegion){
+                        .texture = currInfo.textureInfo.gpuTexture->texture,
+                        .mip_level = currInfo.textureInfo.textureUploadInfo.mip_level,
+                        .layer = currInfo.textureInfo.textureUploadInfo.layer,
+                        .x = currInfo.textureInfo.textureUploadInfo.x,
+                        .y = currInfo.textureInfo.textureUploadInfo.y,
+                        .z = currInfo.textureInfo.textureUploadInfo.z,
+                        .w = currInfo.textureInfo.textureUploadInfo.w,
+                        .h = currInfo.textureInfo.textureUploadInfo.h,
+                        .d = currInfo.textureInfo.textureUploadInfo.d,
+                    },
+                    currInfo.enableCycling);
+            }
+        }
     }
 
     SDL_EndGPUCopyPass(copypass);
-    SDL_SubmitGPUCommandBuffer(cmdbuf);
+
+    if (fence == NULL) {
+        SDL_SubmitGPUCommandBuffer(cmdbuf);
+    } else {
+        *fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmdbuf);
+    }
 
     for (int i = 0; i < transferContext->transferBuffers.len; i++) {
         transferContext->transferBuffers.arr[i].amountFilled = 0;
     }
 
     for (int i = 0; i < transferContext->contextInfo.len; i++) {
-        GPUBuffer_unref(transferContext->contextInfo.arr[i].gpuBuffer);
+        if (transferContext->contextInfo.arr[i].type == TRANSFER_CONTEXT_INFO_TYPE_GPU_BUFFER)
+            GPUBuffer_unref(transferContext->contextInfo.arr[i].bufferInfo.gpuBuffer);
+        else if (transferContext->contextInfo.arr[i].type == TRANSFER_CONTEXT_INFO_TYPE_GPU_TEXTURE)
+            GPUTexture_unref(transferContext->contextInfo.arr[i].textureInfo.gpuTexture);
     }
 
     DYNAMIC_ARRAY_CLEAR(transferContext->contextInfo);
@@ -138,19 +200,14 @@ TransferContextData GPUTransferContextAcquireStagingBuffer(GPUTransferContext* t
     return transferData;
 }
 
-int GPUTransferContextUpload(GPUTransferContext* transferContext, GPUBuffer* gpuBuffer, Uint32 gpuBufferOffset, TransferContextData data) {
-    TransferContextInfo transferContextInfo = {0};
-
+static inline int GPUTransferContextAssignTransferBuffer(GPUTransferContext* transferContext, TransferContextInfo* transferContextInfo, Uint32 alignment, TransferContextData data) {
     for (int i = 0; i < transferContext->transferBuffers.len; i++) {
         TransferBufferInfo currTbInfo = transferContext->transferBuffers.arr[i];
+        Uint32 alignedAmountFilled = ALIGN_POINTER(currTbInfo.amountFilled, alignment);
 
-        if (i == transferContext->transferBuffers.len - 1 && currTbInfo.amountFilled + data.buffer_size > currTbInfo.bufferSize) {
+        if (i == transferContext->transferBuffers.len - 1 && alignedAmountFilled + data.buffer_size > currTbInfo.bufferSize) {
             TransferBufferInfo tbInfo = {0};
-            if (i > 0) {
-                tbInfo.bufferSize = SDL_max(2 * transferContext->transferBuffers.arr[i - 1].bufferSize, data.buffer_size);
-            } else {
-                tbInfo.bufferSize = TRANSFER_BUFFER_SIZE;
-            }
+            tbInfo.bufferSize = SDL_max(2 * transferContext->transferBuffers.arr[i].bufferSize, data.buffer_size);
             tbInfo.amountFilled = 0;
             tbInfo.transferBuffer = SDL_CreateGPUTransferBuffer(
                 transferContext->device,
@@ -162,46 +219,79 @@ int GPUTransferContextUpload(GPUTransferContext* transferContext, GPUBuffer* gpu
 
             if (tbInfo.transferBuffer == NULL) {
                 SDL_Log("Failed to allocate memory for transfer buffer: %s", SDL_GetError());
-                return -1;
+                return false;
             }
-
             DYNAMIC_ARRAY_APPEND(transferContext->transferBuffers, tbInfo);
 
-            transferContextInfo.tbIndex = transferContext->transferBuffers.len - 1;
-            transferContextInfo.tbOffset = transferContext->transferBuffers.arr[transferContext->transferBuffers.len - 1].amountFilled;
-            // Have to use pointers to modify the original value in the array and not the local stack variable tbInfo
-            // (I've made this mistake a lot today, so I'm adding this as a reminder)
-            transferContext->transferBuffers.arr[i].amountFilled += data.buffer_size;
+            transferContextInfo->tbIndex = transferContext->transferBuffers.len - 1;
+            transferContextInfo->tbOffset = 0;
             break;
-        } else if (currTbInfo.amountFilled + data.buffer_size > currTbInfo.bufferSize) {
+        } else if (alignedAmountFilled + data.buffer_size > currTbInfo.bufferSize) {
             continue;
         } else {
-            transferContextInfo.tbIndex = i;
-            transferContextInfo.tbOffset = currTbInfo.amountFilled;
-            // Have to use pointers to modify the original value in the array and not the local stack variable tbInfo
-            // (I've made this mistake a lot today, so I'm adding this as a reminder)
-            transferContext->transferBuffers.arr[i].amountFilled += data.buffer_size;
+            transferContextInfo->tbIndex = i;
+            transferContextInfo->tbOffset = alignedAmountFilled;
+            transferContext->transferBuffers.arr[i].amountFilled = alignedAmountFilled + data.buffer_size;
             break;
         }
     }
 
+    return true;
+}
+
+int GPUTransferContextUpload(GPUTransferContext* transferContext, GPUBuffer* gpuBuffer, Uint32 gpuBufferOffset, TransferContextData data, bool enableCycling) {
+    TransferContextInfo transferContextInfo = {0};
+    transferContextInfo.type = TRANSFER_CONTEXT_INFO_TYPE_GPU_BUFFER;
+    transferContextInfo.enableCycling = enableCycling;
+
+    if (!GPUTransferContextAssignTransferBuffer(transferContext, &transferContextInfo, BASE_UPLOAD_ALIGNMENT, data))
+        return false;
+
     GPUBUFFER_ACQUIRE_REFERENCE(gpuBuffer);
-    transferContextInfo.gpuBuffer = gpuBuffer;
-    transferContextInfo.gpuBufferOffset = gpuBufferOffset;
+    transferContextInfo.bufferInfo.gpuBuffer = gpuBuffer;
+    transferContextInfo.bufferInfo.gpuBufferOffset = gpuBufferOffset;
 
     if (data._stagingBuffer == true) {
-        transferContextInfo.data = data.buffer;
+        transferContextInfo.bufferInfo.data = data.buffer;
     } else {
         // This is done to ensure the data persists in memory by upload time, as the provided data pointer
         // be de-allocated by the program before GPUTransferContextSubmit is called, and mapping of the data
         // to the transfer buffer is handled then
-        transferContextInfo.data = MemoryArena_alloc(&transferContext->dataStagingArena, data.buffer_size);
-        SDL_memcpy(transferContextInfo.data, data.buffer, data.buffer_size);
+        transferContextInfo.bufferInfo.data = MemoryArena_alloc(&transferContext->dataStagingArena, data.buffer_size);
+        SDL_memcpy(transferContextInfo.bufferInfo.data, data.buffer, data.buffer_size);
     }
 
-    transferContextInfo.dataSize = data.buffer_size;
+    transferContextInfo.bufferInfo.dataSize = data.buffer_size;
 
     DYNAMIC_ARRAY_APPEND(transferContext->contextInfo, transferContextInfo);
 
-    return 0;
+    return true;
+}
+
+int GPUTransferContextUploadTexture(GPUTransferContext* transferContext, GPUTexture* gpuTexture, TransferContextData data, TransferContextTextureUploadInfo* uploadInfo, bool enableCycling) {
+    TransferContextInfo transferContextInfo = {0};
+    transferContextInfo.type = TRANSFER_CONTEXT_INFO_TYPE_GPU_TEXTURE;
+    transferContextInfo.enableCycling = enableCycling;
+
+    Uint32 textureFormatTexelSize = SDL_GPUTextureFormatTexelBlockSize(gpuTexture->info.format);
+    Uint32 alignmentAmount = SDL_max(transferContext->baseTextureAlignment, textureFormatTexelSize);
+
+    if (!GPUTransferContextAssignTransferBuffer(transferContext, &transferContextInfo, alignmentAmount, data))
+        return false;
+
+    GPUTEXTURE_ACQUIRE_REFERENCE(gpuTexture);
+    transferContextInfo.textureInfo.gpuTexture = gpuTexture;
+    transferContextInfo.textureInfo.textureUploadInfo = *uploadInfo;
+    transferContextInfo.textureInfo.pixels_buff_len = data.buffer_size;
+
+    if (data._stagingBuffer == true) {
+        transferContextInfo.textureInfo.pixels = data.buffer;
+    } else {
+        transferContextInfo.textureInfo.pixels = MemoryArena_aligned_alloc(&transferContext->dataStagingArena, data.buffer_size, alignmentAmount);
+        SDL_memcpy(transferContextInfo.textureInfo.pixels, data.buffer, data.buffer_size);
+    }
+
+    DYNAMIC_ARRAY_APPEND(transferContext->contextInfo, transferContextInfo);
+
+    return true;
 }

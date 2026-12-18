@@ -7,5 +7,6 @@
 #include "InputContext.h"
 #include "Shaders.h"
 #include "DynamicArray.h"
+#include "GPUTexture.h"
 
 #endif

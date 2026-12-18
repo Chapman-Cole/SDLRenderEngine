@@ -28,6 +28,10 @@ static GPUText fontNameText;
 
 SDL_Mutex* fontMutex;
 
+TEXTAPI_Font* testFont = NULL;
+
+/*
+
 // This code is just based on the example from the SDL3 wiki: https://wiki.libsdl.org/SDL3/SDL_DialogFileCallback
 static void SDLCALL file_dialog_callback(void* userdata, const char* const* filelist, int filter) {
     if (!filelist) {
@@ -90,24 +94,24 @@ static void SDLCALL font_fallback_callback(void* userdata, const char* const* fi
 
     SDL_UnlockMutex(fontMutex);
 }
+    */
 
 SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv) {
-    appContext.windowName = "Renderer";
-    appContext.deviceName = APP_CONTEXT_DEVICE_DRIVER_AGNOSTIC;
-    AppContextInit(&appContext, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY, false, 1'000'000);
+    AppContextInit(&appContext, "main", APP_CONTEXT_DEVICE_DRIVER_AGNOSTIC, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY, false, 1'000'000);
     AppContextSetSwapchainParameters(&appContext, SDL_GPU_SWAPCHAINCOMPOSITION_SDR, SDL_GPU_PRESENTMODE_VSYNC);
     AppContextSetLatencyEasing(&appContext, 3);
 
     FontRegistryCreate(&fontRegistry, &appContext);
     FontRegistrySet(&fontRegistry, "Hack-Regular15", font_path, 15.0f);
     FontRegistrySet(&fontRegistry, "Noto-Sans-Emoji", "/home/cole/Fonts/Noto_Color_Emoji/NotoColorEmoji-Regular.ttf", 15.0f);
-    TTF_AddFallbackFont(FontRegistryGet(&fontRegistry, "Hack-Regular15"), FontRegistryGet(&fontRegistry, "Noto-Sans-Emoji"));
 
-    InputContextCreate(&inputContext, &appContext, FontRegistryGet(&fontRegistry, "Hack-Regular15"), (float[4]){1.0, 1.0, 1.0, 1.0f}, (float[4]){1.0, 1.0, 1.0, 1.0f}, (InputContextLayout){.x = 0, .y = 0, .width = 1000, .height = 1000});
+    InputContextCreate(&inputContext, &appContext, FontRegistryGet(&fontRegistry, "Hack-Regular15"), &(TEXTAPI_Color){1.0, 1.0, 1.0, 1.0f}, &(TEXTAPI_Color){1.0, 1.0, 1.0, 1.0f}, (InputContextLayout){.x = 0, .y = 0, .width = 1000, .height = 1000});
     InputContextSetLayoutMode(&inputContext, INPUT_CONTEXT_LAYOUT_MODE_SCROLLABLE);
 
-    GPUTextCreate(&fpsText, &appContext, FontRegistryGet(&fontRegistry, "Hack-Regular15"), "FPS:", 0, (float[4]){1.0, 1.0, 1.0, 1.0});
-    GPUTextCreate(&fontNameText, &appContext, FontRegistryGet(&fontRegistry, "Hack-Regular15"), "Font: Hack-Regular15", 0, (float[4]){1.0, 1.0, 1.0, 1.0});
+    testFont = TEXTAPI_LoadFont(appContext.textContext, font_path, 0, 15.0f, 96 * appContext.displayScale, 96 * appContext.displayScale);
+
+    GPUTextCreate(&fpsText, &appContext, testFont, "FPS:", 0, &(TEXTAPI_Color){1.0, 1.0, 1.0, 1.0});
+    GPUTextCreate(&fontNameText, &appContext, testFont, "Font: Hack-Regular15", 0, &(TEXTAPI_Color){1.0, 1.0, 1.0, 1.0});
 
     fontMutex = SDL_CreateMutex();
 
@@ -115,6 +119,7 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv) {
 }
 
 SDL_AppResult SDL_AppIterate(void* appstate) {
+    /*
     if (SDL_TryLockMutex(fontMutex)) {
         if (fontWasUpdated == true) {
             fontWasUpdated = false;
@@ -133,6 +138,7 @@ SDL_AppResult SDL_AppIterate(void* appstate) {
         }
         SDL_UnlockMutex(fontMutex);
     }
+        */
 
     AppContextUpdate(&appContext);
     InputContextRefresh(&inputContext);
@@ -164,7 +170,7 @@ SDL_AppResult SDL_AppIterate(void* appstate) {
         InputContextUpdateLayout(&inputContext, (InputContextLayout){.x = 0, .y = 0, .width = renderContext.renderWidth, .height = renderContext.renderHeight});
 
         DrawText(&renderContext, &fpsText, (float[2]){renderContext.renderWidth - fpsText.width, renderContext.renderHeight - fpsText.height});
-        DrawText(&renderContext, &fontNameText, (float[2]){0, renderContext.renderHeight - fontNameText.height});
+        DrawText(&renderContext, &fontNameText, (float[2]){0, renderContext.renderHeight - fpsText.height});
         DrawInputContext(&renderContext, &inputContext);
 
         RenderContextEnd(&renderContext);
@@ -177,6 +183,7 @@ SDL_AppResult SDL_AppEvent(void* appstate, SDL_Event* event) {
     if (event->type == SDL_EVENT_QUIT) {
         return SDL_APP_SUCCESS;
     } else if (event->type == SDL_EVENT_KEY_DOWN) {
+        /*
         const bool* key_states = SDL_GetKeyboardState(NULL);
         switch (event->key.key) {
         case SDLK_O: {
@@ -197,6 +204,7 @@ SDL_AppResult SDL_AppEvent(void* appstate, SDL_Event* event) {
             }
         } break;
         }
+        */
     }
 
     InputContextProcessEvent(&inputContext, event);
@@ -215,6 +223,8 @@ void SDL_AppQuit(void* appstate, SDL_AppResult result) {
     InputContextDestroy(&inputContext);
 
     FontRegistryDestroy(&fontRegistry);
+
+    TEXTAPI_CloseFont(testFont);
 
     AppContextTerminate(&appContext);
 }

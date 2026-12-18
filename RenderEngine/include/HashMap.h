@@ -7,6 +7,8 @@
 #include "stddef.h"
 #include "stdint.h"
 
+typedef void (*HashMapFreeElementFunc)(void*);
+
 // All of the commented out elements are placed at the start of their respective struct, meaning their offset
 // is gaurenteed to be 0 and is therefore redundant information
 typedef struct HashMapInfo {
@@ -53,59 +55,38 @@ typedef struct HashMapString {
 // - type: uint64_t
 // - type: HashMapString
 
-#define HASH_MAP_UINT32_KEY_DEFINE_TYPE(hashMapName, value_type) \
-    typedef struct hashMapName##_KeyValPair {                    \
-        value_type value;                                        \
-        uint32_t key;                                            \
-    } hashMapName##_KeyValPair;                                  \
-    typedef struct hashMapName##_Bucket {                        \
-        hashMapName##_KeyValPair* arr;                           \
-        size_t len;                                              \
-        size_t capacity;                                         \
-    } hashMapName##_Bucket;                                      \
-    typedef struct hashMapName {                                 \
-        hashMapName##_Bucket* arr;                               \
-        size_t load;                                             \
-        size_t capacity;                                         \
-        value_type* ret_val;                                     \
+#define __HASH_MAP_DEFINE_TYPE(hashMapName, value_type, key_type) \
+    typedef struct hashMapName##_KeyValPair {                     \
+        value_type value;                                         \
+        key_type key;                                             \
+    } hashMapName##_KeyValPair;                                   \
+    typedef struct hashMapName##_Bucket {                         \
+        hashMapName##_KeyValPair* arr;                            \
+        size_t len;                                               \
+        size_t capacity;                                          \
+    } hashMapName##_Bucket;                                       \
+    typedef struct hashMapName {                                  \
+        hashMapName##_Bucket* arr;                                \
+        size_t load;                                              \
+        size_t capacity;                                          \
+        value_type* ret_val;                                      \
+        HashMapFreeElementFunc free_element;                      \
+        MemoryHeap heap;                                          \
     } hashMapName;
 
+#define HASH_MAP_UINT32_KEY_DEFINE_TYPE(hashMapName, value_type) \
+    __HASH_MAP_DEFINE_TYPE(hashMapName, value_type, uint32_t)
+
 #define HASH_MAP_UINT64_KEY_DEFINE_TYPE(hashMapName, value_type) \
-    typedef struct hashMapName##_KeyValPair {                    \
-        value_type value;                                        \
-        uint64_t key;                                            \
-    } hashMapName##_KeyValPair;                                  \
-    typedef struct hashMapName##_Bucket {                        \
-        hashMapName##_KeyValPair* arr;                           \
-        size_t len;                                              \
-        size_t capacity;                                         \
-    } hashMapName##_Bucket;                                      \
-    typedef struct hashMapName {                                 \
-        hashMapName##_Bucket* arr;                               \
-        size_t load;                                             \
-        size_t capacity;                                         \
-        value_type* ret_val;                                     \
-    } hashMapName;
+    __HASH_MAP_DEFINE_TYPE(hashMapName, value_type, uint64_t)
 
 // The hash map will take ownership of string keys so that it
 // ensures they last the lifetime of the hashmap
 #define HASH_MAP_STRING_KEY_DEFINE_TYPE(hashMapName, value_type) \
-    typedef struct hashMapName##_KeyValPair {                    \
-        value_type value;                                        \
-        HashMapString key;                                       \
-    } hashMapName##_KeyValPair;                                  \
-    typedef struct hashMapName##_Bucket {                        \
-        hashMapName##_KeyValPair* arr;                           \
-        size_t len;                                              \
-        size_t capacity;                                         \
-    } hashMapName##_Bucket;                                      \
-    typedef struct hashMapName {                                 \
-        hashMapName##_Bucket* arr;                               \
-        size_t load;                                             \
-        size_t capacity;                                         \
-        value_type* ret_val;                                     \
-        MemoryHeap heap;                                         \
-    } hashMapName;
+    __HASH_MAP_DEFINE_TYPE(hashMapName, value_type, HashMapString)
+
+#define HASH_MAP_SET_ELEMENT_FREE_FUNCTION(hashMap, free_function) \
+    ((hashMap).free_element = free_function)
 
 #define __HASH_MAP_INIT(hashMap)                                                                               \
     do {                                                                                                       \
@@ -114,6 +95,7 @@ typedef struct HashMapString {
         (hashMap).arr == NULL ? SDL_Log("Failed to allocate base memory for hashmap: %s", SDL_GetError()) : 0; \
         (hashMap).capacity = HASH_MAP_STARTING_SIZE;                                                           \
         (hashMap).load = 0;                                                                                    \
+        (hashMap).free_element = NULL;                                                                         \
     } while (false)
 
 #define HASH_MAP_UINT32_INIT(hashMap) \
@@ -130,12 +112,21 @@ typedef struct HashMapString {
         MemoryHeap_create(&((hashMap).heap), heapSize); \
     } while (false)
 
-#define __HASH_MAP_FREE(hashMap)                          \
-    do {                                                  \
-        for (size_t i = 0; i < (hashMap).capacity; i++) { \
-            DYNAMIC_ARRAY_FREE((hashMap).arr[i]);         \
-        }                                                 \
-        SDL_free((hashMap).arr);                          \
+#define __HASH_MAP_FREE(hashMap)                                              \
+    do {                                                                      \
+        if ((hashMap).free_element == NULL) {                                 \
+            for (size_t i = 0; i < (hashMap).capacity; i++) {                 \
+                DYNAMIC_ARRAY_FREE((hashMap).arr[i]);                         \
+            }                                                                 \
+        } else {                                                              \
+            for (size_t i = 0; i < (hashMap).capacity; i++) {                 \
+                for (size_t j = 0; j < (hashMap).arr[i].len; j++) {           \
+                    (hashMap).free_element(&((hashMap).arr[i].arr[j].value)); \
+                }                                                             \
+                DYNAMIC_ARRAY_FREE((hashMap).arr[i]);                         \
+            }                                                                 \
+        }                                                                     \
+        SDL_free((hashMap).arr);                                              \
     } while (false)
 
 #define HASH_MAP_UINT32_FREE(hashMap) \
@@ -164,6 +155,15 @@ void* __hash_map_get_with_string_key(HashMapInfo* info, void* hashmap, HashMapSt
 
 #define HASH_MAP_STRING_GET(hashMap, key) \
     (__hash_map_get_with_string_key(&HASH_MAP_INFO(hashMap), &(hashMap), key) == NULL ? (typeof(*((hashMap).ret_val))){0} : (*((hashMap).ret_val)))
+
+#define HASH_MAP_UINT32_GET_PTR(hashMap, key) \
+    __hash_map_get_with_uint32_key(&HASH_MAP_INFO(hashMap), &(hashMap), key)
+
+#define HASH_MAP_UINT64_GET_PTR(hashMap, key) \
+    __hash_map_get_with_uint64_key(&HASH_MAP_INFO(hashMap), &(hashMap), key)
+
+#define HASH_MAP_STRING_GET_PTR(hashMap, key) \
+    __hash_map_get_with_string_key(&HASH_MAP_INFO(hashMap), &(hashMap), key)
 
 int __hash_map_put_element_with_uint32_key(HashMapInfo* info, void* hashmap, uint32_t uint32_key, void* element, size_t element_size);
 

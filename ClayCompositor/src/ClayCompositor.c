@@ -1,32 +1,28 @@
 #include "ClayCompositor.h"
 #include "DrawFunctions.h"
+#include "TextAPI.h"
 
 static inline GPUText ClayCompositorGetTextObject(ClayCompositor* clayCompositor, const char* text, uint32_t textLen, uint16_t fontID, float color[4]) {
     for (int i = 0; i < clayCompositor->textObjectCache.len; i++) {
         if (
             clayCompositor->textObjectCache.arr[i].textLen == textLen &&
-            SDL_strncmp(clayCompositor->textObjectCache.arr[i].text.text->text, text, textLen * sizeof(char)) == 0
-        ) {
+            SDL_strncmp(clayCompositor->textObjectCache.arr[i].text.string, text, textLen * sizeof(char)) == 0) {
             clayCompositor->textObjectCache.arr[i].taggedForDeletion = false;
-            TTF_Font* font = FontRegistryGetWithKey(clayCompositor->fontRegistry, fontID);
-
+            TEXTAPI_Font* font = FontRegistryGetWithKey(clayCompositor->fontRegistry, fontID);
 
             if (font != clayCompositor->textObjectCache.arr[i].text.font) {
                 GPUTextUpdateFont(&clayCompositor->textObjectCache.arr[i].text, font);
             }
 
-            clayCompositor->textObjectCache.arr[i].text.color[0] = color[0];
-            clayCompositor->textObjectCache.arr[i].text.color[1] = color[1];
-            clayCompositor->textObjectCache.arr[i].text.color[2] = color[2];
-            clayCompositor->textObjectCache.arr[i].text.color[3] = color[3];
+            clayCompositor->textObjectCache.arr[i].text.color = (TEXTAPI_Color){color[0], color[1], color[2], color[3]};
 
             return clayCompositor->textObjectCache.arr[i].text;
         }
     }
 
-    TTF_Font* font = FontRegistryGetWithKey(clayCompositor->fontRegistry, fontID);
+    TEXTAPI_Font* font = FontRegistryGetWithKey(clayCompositor->fontRegistry, fontID);
     GPUText gpuText;
-    GPUTextCreate(&gpuText, clayCompositor->appContext, font, text, textLen, color);
+    GPUTextCreate(&gpuText, clayCompositor->appContext, font, text, textLen, &(TEXTAPI_Color){color[0], color[1], color[2], color[3]});
 
     GPUTextInfo textInfo = {
         .text = gpuText,
@@ -81,7 +77,7 @@ void ClayCompositorRenderCommands(ClayCompositor* clayCompositor, RenderContext*
             float textColor[4] = {config->textColor.r / 255.0f, config->textColor.g / 255.0f, config->textColor.b / 255.0f, config->textColor.a / 255.0f};
             GPUText gpuText = ClayCompositorGetTextObject(clayCompositor, config->stringContents.chars, config->stringContents.length, config->fontId, textColor);
             // Must flush appContext's transfer context so that the text data makes it to the gpu in time
-            APP_CONTEXT_FLUSH_TRANSFER_CONTEXT(*renderContext->appContext);
+            APP_CONTEXT_FLUSH_TRANSFER_CONTEXT(*renderContext->appContext, NULL);
             DrawText(renderContext, &gpuText, (float[2]){bounding_box.x, bounding_box.y});
         } break;
 
@@ -94,11 +90,11 @@ void ClayCompositorRenderCommands(ClayCompositor* clayCompositor, RenderContext*
             switch (extensionData->type) {
             case COMPOSITOR_EXTENSION_TYPE_INPUT_CONTEXT: {
                 InputContextUpdateLayout(extensionData->inputContext, (InputContextLayout){
-                    .x = bounding_box.x,
-                    .y = bounding_box.y,
-                    .width = bounding_box.width,
-                    .height = bounding_box.height,
-                });
+                                                                          .x = bounding_box.x,
+                                                                          .y = bounding_box.y,
+                                                                          .width = bounding_box.width,
+                                                                          .height = bounding_box.height,
+                                                                      });
                 DrawInputContext(renderContext, extensionData->inputContext);
             } break;
             }

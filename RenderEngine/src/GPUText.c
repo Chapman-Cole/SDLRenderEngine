@@ -1,120 +1,62 @@
 #include "GPUText.h"
 #include "GPUTransferContext.h"
 
-typedef SDL_FPoint Vec2;
-
-typedef struct Vec4 {
-    union {
-        float x;
-        float r;
-    };
-    union {
-        float y;
-        float g;
-    };
-    union {
-        float z;
-        float b;
-    };
-    union {
-        float w;
-        float a;
-    };
-} Vec4;
-
-typedef struct TextVertex {
-    Vec2 point;
-    Vec2 tex;
-    Vec4 color;
-} TextVertex;
+typedef TEXTAPI_Vertex TextVertex;
 
 static inline int generateGPUBuffers(GPUText* renderText, AppContext* appContext) {
-    TTF_GPUAtlasDrawSequence* sequence = TTF_GetGPUTextDrawData(renderText->text);
-    if (sequence == NULL) {
-        // NULL sequence means there is nothing to render
-        renderText->numAtlasses = 0;
-        renderText->atlasses = NULL;
-        return 0;
-    }
+    renderText->numAtlasses = renderText->renderInfo->info.len;
+    renderText->atlasses = SDL_calloc(renderText->numAtlasses, sizeof(TextSequence));
 
-    Uint32 numAtlasses = 0;
-
-    TTF_GPUAtlasDrawSequence* tempSequence = sequence;
-    for (; sequence != NULL; sequence = sequence->next) {
-        numAtlasses++;
-    }
-    sequence = tempSequence;
-
-    renderText->numAtlasses = numAtlasses;
-    renderText->atlasses = SDL_calloc(numAtlasses, sizeof(TextSequence));
-
-    numAtlasses = 0;
-    for (; sequence != NULL; sequence = sequence->next) {
-        TransferContextData vertexData = GPUTransferContextAcquireStagingBuffer(&appContext->transferContext, sequence->num_vertices * sizeof(TextVertex));
-        TransferContextData indexData = GPUTransferContextAcquireStagingBuffer(&appContext->transferContext, sequence->num_indices * sizeof(int));
+    for (int sequenceIdx = 0; sequenceIdx < renderText->numAtlasses; sequenceIdx++) {
+        TEXTAPI_AtlasSequence currSequence = renderText->renderInfo->info.arr[sequenceIdx];
+        TransferContextData vertexData = GPUTransferContextAcquireStagingBuffer(&appContext->transferContext, currSequence.vertices.len * sizeof(TextVertex));
+        TransferContextData indexData = GPUTransferContextAcquireStagingBuffer(&appContext->transferContext, currSequence.indices.len * sizeof(int));
 
         TextVertex* vertices = vertexData.buffer;
         int* indices = indexData.buffer;
 
-        for (int i = 0; i < sequence->num_vertices; i++) {
-            vertices[i] = (TextVertex){
-                .point = sequence->xy[i],
-                .tex = sequence->uv[i],
-                .color = {renderText->color[0], renderText->color[1], renderText->color[2], renderText->color[3]},
-            };
-        }
+        SDL_memcpy(vertices, currSequence.vertices.arr, currSequence.vertices.len * sizeof(TextVertex));
 
-        SDL_memcpy(indices, sequence->indices, sequence->num_indices * sizeof(int));
+        SDL_memcpy(indices, currSequence.indices.arr, currSequence.indices.len * sizeof(int));
 
         TextSequence textSequence = {0};
-        textSequence.numIndices = sequence->num_indices;
-        textSequence.atlas = sequence->atlas_texture;
+        textSequence.numIndices = currSequence.indices.len;
+        textSequence.atlas = currSequence.atlas->texture;
 
         textSequence.vertexBuffer = GPUBuffer_create(appContext->device, &(SDL_GPUBufferCreateInfo){
                                                                              .usage = SDL_GPU_BUFFERUSAGE_VERTEX,
-                                                                             .size = sequence->num_vertices * sizeof(TextVertex),
+                                                                             .size = currSequence.vertices.len * sizeof(TextVertex),
                                                                              .props = 0,
                                                                          });
 
         textSequence.indexBuffer = GPUBuffer_create(appContext->device, &(SDL_GPUBufferCreateInfo){
                                                                             .usage = SDL_GPU_BUFFERUSAGE_INDEX,
-                                                                            .size = sequence->num_indices * sizeof(int),
+                                                                            .size = currSequence.indices.len * sizeof(int),
                                                                             .props = 0,
                                                                         });
 
-        GPUTransferContextUpload(&appContext->transferContext, textSequence.vertexBuffer, 0, vertexData);
-        GPUTransferContextUpload(&appContext->transferContext, textSequence.indexBuffer, 0, indexData);
+        GPUTransferContextUpload(&appContext->transferContext, textSequence.vertexBuffer, 0, vertexData, true);
+        GPUTransferContextUpload(&appContext->transferContext, textSequence.indexBuffer, 0, indexData, true);
 
-        renderText->atlasses[numAtlasses] = textSequence;
-
-        numAtlasses++;
+        renderText->atlasses[sequenceIdx] = textSequence;
     }
 
     return 0;
 }
 
-int GPUTextCreate(GPUText* renderText, AppContext* appContext, TTF_Font* font, const char* text, uint32_t length, float color[4]) {
+int GPUTextCreate(GPUText* renderText, AppContext* appContext, TEXTAPI_Font* font, const char* text, uint32_t length, TEXTAPI_Color* color) {
     renderText->appContext = appContext;
     renderText->font = font;
 
-    renderText->color[0] = color[0];
-    renderText->color[1] = color[1];
-    renderText->color[2] = color[2];
-    renderText->color[3] = color[3];
+    renderText->string_len = length > 0 ? length : SDL_strlen(text);
+    renderText->string = SDL_malloc((renderText->string_len + 1) * sizeof(char));
+    SDL_memcpy(renderText->string, text, renderText->string_len);
+    renderText->string[renderText->string_len] = '\0';
 
-    renderText->text = TTF_CreateText(appContext->textEngine, font, text, length);
-    if (renderText->text == NULL) {
-        SDL_Log("Failed to create text: %s", SDL_GetError());
-        return -1;
-    }
+    renderText->color = *color;
 
-    if (!TTF_GetTextSize(renderText->text, &renderText->width, &renderText->height)) {
-        SDL_Log("Failed to get text size: %s", SDL_GetError());
-        return -1;
-    }
-
-    if (!TTF_GetTextPosition(renderText->text, &renderText->x, &renderText->y)) {
-        SDL_Log("Failed to get text position: %s", SDL_GetError());
+    renderText->renderInfo = TEXTAPI_GenRenderInfoFromString(font, &renderText->color, text, length);
+    if (renderText->renderInfo == NULL) {
         return -1;
     }
 
@@ -122,6 +64,9 @@ int GPUTextCreate(GPUText* renderText, AppContext* appContext, TTF_Font* font, c
         return -1;
     }
 
+    renderText->width = renderText->renderInfo->text_width;
+    renderText->height = renderText->renderInfo->text_height;
+    renderText->lineCount = renderText->renderInfo->line_count;
     return 0;
 }
 
@@ -131,7 +76,8 @@ int GPUTextDestroy(GPUText* renderText) {
         GPUBuffer_unref(renderText->atlasses[i].indexBuffer);
     }
     SDL_free(renderText->atlasses);
-    TTF_DestroyText(renderText->text);
+    SDL_free(renderText->string);
+    TEXTAPI_FreeRenderInfo(renderText->renderInfo);
     return 0;
 }
 
@@ -141,24 +87,58 @@ int GPUTextUpdate(GPUText* renderText, const char* text, uint32_t length) {
         GPUBuffer_unref(renderText->atlasses[i].indexBuffer);
     }
     SDL_free(renderText->atlasses);
+    TEXTAPI_FreeRenderInfo(renderText->renderInfo);
 
-    TTF_SetTextString(renderText->text, text, length);
+    SDL_free(renderText->string);
 
-    TTF_GetTextSize(renderText->text, &renderText->width, &renderText->height);
-    TTF_GetTextPosition(renderText->text, &renderText->x, &renderText->y);
+    renderText->string_len = length > 0 ? length : SDL_strlen(text);
+    renderText->string = SDL_malloc((renderText->string_len + 1) * sizeof(char));
+    SDL_memcpy(renderText->string, text, renderText->string_len);
+    renderText->string[renderText->string_len] = '\0';
+
+    renderText->renderInfo = TEXTAPI_GenRenderInfoFromString(renderText->font, &renderText->color, text, length);
+    if (renderText->renderInfo == NULL) {
+        return -1;
+    }
 
     if (generateGPUBuffers(renderText, renderText->appContext) < 0) {
         return -1;
     }
+
+    renderText->width = renderText->renderInfo->text_width;
+    renderText->height = renderText->renderInfo->text_height;
+    renderText->lineCount = renderText->renderInfo->line_count;
+
+    SDL_GPUFence* fence = NULL;
+    APP_CONTEXT_FLUSH_TRANSFER_CONTEXT(*renderText->appContext, &fence);
+
+    // Very important to make sure data is uploaded before continuing to rendering
+    SDL_WaitForGPUFences(renderText->appContext->device, true, (SDL_GPUFence*[]){fence}, 1);
+    SDL_ReleaseGPUFence(renderText->appContext->device, fence);
 
     return 0;
 }
 
-int GPUTextUpdateFont(GPUText* renderText, TTF_Font* font) {
-    renderText->font = font;
-    TTF_SetTextFont(renderText->text, renderText->font);
+int GPUTextUpdateFont(GPUText* renderText, TEXTAPI_Font* font) {
+    for (Uint32 i = 0; i < renderText->numAtlasses; i++) {
+        GPUBuffer_unref(renderText->atlasses[i].vertexBuffer);
+        GPUBuffer_unref(renderText->atlasses[i].indexBuffer);
+    }
+    SDL_free(renderText->atlasses);
+    TEXTAPI_FreeRenderInfo(renderText->renderInfo);
+
+    renderText->renderInfo = TEXTAPI_GenRenderInfoFromString(renderText->font, &renderText->color, renderText->string, renderText->string_len);
+    if (renderText->renderInfo == NULL) {
+        return -1;
+    }
+
     if (generateGPUBuffers(renderText, renderText->appContext) < 0) {
         return -1;
     }
+
+    renderText->width = renderText->renderInfo->text_width;
+    renderText->height = renderText->renderInfo->text_height;
+    renderText->lineCount = renderText->renderInfo->line_count;
+
     return 0;
 }

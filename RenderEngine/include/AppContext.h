@@ -6,10 +6,22 @@
 #include "SDL3/SDL.h"
 #include "SDL3_ttf/SDL_ttf.h"
 #include "limits.h"
+#include "TextAPI.h"
 
-#define APP_CONTEXT_DEVICE_DRIVER_VULKAN "vulkan"
-#define APP_CONTEXT_DEVICE_DRIVER_DIRECT3D12 "direct3d12"
-#define APP_CONTEXT_DEVICE_DRIVER_AGNOSTIC NULL
+enum AppContextDeviceDriver {
+    APP_CONTEXT_DEVICE_DRIVER_VULKAN,
+    APP_CONTEXT_DEVICE_DRIVER_DIRECT3D12,
+    APP_CONTEXT_DEVICE_DRIVER_AGNOSTIC,
+    APP_CONTEXT_DEVICE_DRIVER_ENUM_END,
+};
+
+static const char const* AppContextSupportedDeviceDriversList[APP_CONTEXT_DEVICE_DRIVER_ENUM_END] = {
+    [APP_CONTEXT_DEVICE_DRIVER_VULKAN] = "vulkan",
+    [APP_CONTEXT_DEVICE_DRIVER_DIRECT3D12] = "direct3d12",
+    [APP_CONTEXT_DEVICE_DRIVER_AGNOSTIC] = NULL,
+};
+
+#define APP_CONTEXT_DRIVER_NAME(driver) AppContextSupportedDeviceDriversList[driver]
 
 enum BuiltinPipelineIndex {
     BUILTIN_PIPELINE_RECTANGLE,
@@ -17,6 +29,7 @@ enum BuiltinPipelineIndex {
     BUILTIN_PIPELINE_TEXT,
     BUILTIN_PIPELINE_TEXT_CURSOR,
     BUILTIN_PIPELINE_TEXT_HIGHLIGHT,
+    BUILTIN_PIPELINE_TEXTURE_QUAD,
     BUILTIN_PIPELINE_MAX_PIPELINE_COUNT,
 };
 
@@ -24,10 +37,11 @@ enum BuiltinPipelineIndex {
 
 typedef struct AppContext {
     GPUTransferContext transferContext;
-    const char* deviceName;
+    enum AppContextDeviceDriver driver;
     const char* windowName;
     SDL_Window* window;
     SDL_GPUDevice* device;
+    TEXTAPI_Context* textContext;
     TTF_TextEngine* textEngine;
     SDL_GPUGraphicsPipeline* builtinPipelines[BUILTIN_PIPELINE_MAX_PIPELINE_COUNT];
     SDL_GPUSampler* textSampler;
@@ -54,7 +68,7 @@ typedef struct AppContext {
 #define APP_CONTEXT_DEVICE(appContext) ((appContext).device)
 
 // Forces the app context to immediately submit all pending gpu uploads
-#define APP_CONTEXT_FLUSH_TRANSFER_CONTEXT(appContext) (GPUTransferContextSubmit(&((appContext).transferContext)));
+#define APP_CONTEXT_FLUSH_TRANSFER_CONTEXT(appContext, fence_ptr) (GPUTransferContextSubmit(&((appContext).transferContext), fence_ptr));
 
 static inline float __app_context_calculate_latency_easer(AppContext* app_context, float num_frames) {
     // Basic idea here is to calculate the percentage of the new target fps compared to the old
@@ -71,7 +85,7 @@ static inline void AppContextSetLatencyEasing(AppContext* app_context, float num
     app_context->latencyEaser = __app_context_calculate_latency_easer(app_context, num_frames);
 }
 
-int AppContextInit(AppContext* app_context, SDL_WindowFlags windowFlags, bool gpuDebugEnabled, size_t transferContextArenaSize);
+int AppContextInit(AppContext* app_context, const char* windowName, enum AppContextDeviceDriver driver, SDL_WindowFlags windowFlags, bool gpuDebugEnabled, size_t transferContextArenaSize);
 
 // Must be called at the start of every frame to get accurate updates of the current time value and the delta time
 static inline void AppContextUpdate(AppContext* app_context) {

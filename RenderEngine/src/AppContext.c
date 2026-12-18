@@ -9,6 +9,8 @@
 #include "shaders/builtin/headers/textcursor_vertex_spirv.h"
 #include "shaders/builtin/headers/texthighlight_fragment_spirv.h"
 #include "shaders/builtin/headers/texthighlight_vertex_spirv.h"
+#include "shaders/builtin/headers/texturequad_fragment_spirv.h"
+#include "shaders/builtin/headers/texturequad_vertex_spirv.h"
 #include "vulkan/vulkan.h"
 
 #ifdef _WIN32
@@ -22,6 +24,8 @@
 #include "shaders/builtin/headers/textcursor_vertex_dxil.h"
 #include "shaders/builtin/headers/texthighlight_fragment_dxil.h"
 #include "shaders/builtin/headers/texthighlight_vertex_dxil.h"
+#include "shaders/builtin/headers/texturequad_fragment_dxil.h"
+#include "shaders/builtin/headers/texturequad_vertex_dxil.h"
 #endif
 
 static SDL_GPUColorTargetBlendState DefaultBlendState = {
@@ -577,26 +581,135 @@ static inline int AppContextLoadTextHighlightPipeline(AppContext* app_context) {
     return true;
 }
 
-int AppContextInit(AppContext* app_context, SDL_WindowFlags windowFlags, bool gpuDebugEnabled, size_t transferContextArenaSize) {
+static inline int AppContextLoadTextureQuadPipeline(AppContext* app_context) {
+    size_t vertex_shader_source_len = 0;
+    size_t fragment_shader_source_len = 0;
+    Uint8* vertex_shader_source = NULL;
+    Uint8* fragment_shader_source = NULL;
+
+    switch (app_context->shaderFormat) {
+    case SDL_GPU_SHADERFORMAT_SPIRV:
+        vertex_shader_source_len = texturequad_vertex_spirv_source_len;
+        vertex_shader_source = (Uint8*)texturequad_vertex_spirv_source;
+
+        fragment_shader_source_len = texturequad_fragment_spirv_source_len;
+        fragment_shader_source = (Uint8*)texturequad_fragment_spirv_source;
+        break;
+
+    case SDL_GPU_SHADERFORMAT_DXIL:
+#ifdef _WIN32
+        vertex_shader_source_len = texturequad_vertex_dxil_source_len;
+        vertex_shader_source = (Uint8*)texturequad_vertex_dxil_source;
+
+        fragment_shader_source_len = texturequad_fragment_dxil_source_len;
+        fragment_shader_source = (Uint8*)texturequad_fragment_dxil_source;
+#endif
+        break;
+
+    default:
+        break;
+    }
+
+    SDL_GPUShader* vertexShader = SDL_CreateGPUShader(
+        app_context->device,
+        &(SDL_GPUShaderCreateInfo){
+            .code = vertex_shader_source,
+            .code_size = vertex_shader_source_len,
+            .entrypoint = "main",
+            .format = app_context->shaderFormat,
+            .stage = SDL_GPU_SHADERSTAGE_VERTEX,
+            .num_samplers = 0,
+            .num_storage_buffers = 0,
+            .num_storage_textures = 0,
+            .num_uniform_buffers = 1,
+            .props = 0,
+        });
+
+    if (vertexShader == NULL) {
+        SDL_Log("ERROR: Failed to create vertex shader for texturequad: %s", SDL_GetError());
+        return false;
+    }
+
+    SDL_GPUShader* fragmentShader = SDL_CreateGPUShader(
+        app_context->device,
+        &(SDL_GPUShaderCreateInfo){
+            .code = fragment_shader_source,
+            .code_size = fragment_shader_source_len,
+            .entrypoint = "main",
+            .format = app_context->shaderFormat,
+            .stage = SDL_GPU_SHADERSTAGE_FRAGMENT,
+            .num_samplers = 1,
+            .num_storage_buffers = 0,
+            .num_storage_textures = 0,
+            .num_uniform_buffers = 0,
+            .props = 0,
+        });
+
+    if (fragmentShader == NULL) {
+        SDL_Log("ERROR: Failed to create fragment shader for texturequad: %s", SDL_GetError());
+        return false;
+    }
+
+    app_context->builtinPipelines[BUILTIN_PIPELINE_TEXTURE_QUAD] = SDL_CreateGPUGraphicsPipeline(
+        app_context->device,
+        &(SDL_GPUGraphicsPipelineCreateInfo){
+            .target_info = {
+                .num_color_targets = 1,
+                .color_target_descriptions = (SDL_GPUColorTargetDescription[]){{
+                    .format = SDL_GetGPUSwapchainTextureFormat(app_context->device, app_context->window),
+                    .blend_state = DefaultBlendState,
+                }},
+            },
+            .vertex_input_state = (SDL_GPUVertexInputState){
+                .num_vertex_attributes = 0,
+                .vertex_attributes = NULL,
+                .num_vertex_buffers = 0,
+                .vertex_buffer_descriptions = NULL,
+            },
+            .rasterizer_state = DefaultRasterizerState,
+            .primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST,
+            .vertex_shader = vertexShader,
+            .fragment_shader = fragmentShader,
+        });
+
+    SDL_ReleaseGPUShader(app_context->device, vertexShader);
+    SDL_ReleaseGPUShader(app_context->device, fragmentShader);
+
+    if (app_context->builtinPipelines[BUILTIN_PIPELINE_TEXTURE_QUAD] == NULL) {
+        SDL_Log("Failed to create texturequad graphics pipeline: %s", SDL_GetError());
+        return false;
+    }
+
+    return true;
+}
+
+int AppContextInit(AppContext* app_context, const char* windowName, enum AppContextDeviceDriver driver, SDL_WindowFlags windowFlags, bool gpuDebugEnabled, size_t transferContextArenaSize) {
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         SDL_Log("Failed to initialize video subsystem: %s", SDL_GetError());
         return -1;
     }
 
-    SDL_PropertiesID gpuProps = SDL_CreateProperties();
-    SDL_SetStringProperty(gpuProps, SDL_PROP_GPU_DEVICE_CREATE_NAME_STRING, (const char*)app_context->deviceName);
-    SDL_SetBooleanProperty(gpuProps, SDL_PROP_GPU_DEVICE_CREATE_DEBUGMODE_BOOLEAN, gpuDebugEnabled);
-
-    if (app_context->deviceName == APP_CONTEXT_DEVICE_DRIVER_AGNOSTIC) {
+    if (driver == APP_CONTEXT_DEVICE_DRIVER_AGNOSTIC) {
 #ifdef _WIN32
-        app_context->deviceName = APP_CONTEXT_DEVICE_DRIVER_VULKAN;
+        app_context->driver = APP_CONTEXT_DEVICE_DRIVER_VULKAN;
 #elif defined(__linux__)
-        app_context->deviceName = APP_CONTEXT_DEVICE_DRIVER_VULKAN;
+        app_context->driver = APP_CONTEXT_DEVICE_DRIVER_VULKAN;
 #endif
+    } else {
+        if (app_context->driver >= 0 && app_context->driver < APP_CONTEXT_DEVICE_DRIVER_ENUM_END) {
+            app_context->driver = driver;
+        } else {
+            app_context->driver = APP_CONTEXT_DEVICE_DRIVER_VULKAN;
+            SDL_Log("Warning: Unrecognized driver type. Defaulting to: %s", APP_CONTEXT_DRIVER_NAME(app_context->driver));
+        }
     }
 
+    SDL_PropertiesID gpuProps = SDL_CreateProperties();
+    SDL_SetStringProperty(gpuProps, SDL_PROP_GPU_DEVICE_CREATE_NAME_STRING, APP_CONTEXT_DRIVER_NAME(app_context->driver));
+    SDL_SetBooleanProperty(gpuProps, SDL_PROP_GPU_DEVICE_CREATE_DEBUGMODE_BOOLEAN, gpuDebugEnabled);
+
     SDL_GPUVulkanOptions vkOptions = {0};
-    if (SDL_strcmp(app_context->deviceName, APP_CONTEXT_DEVICE_DRIVER_VULKAN) == 0) {
+    if (app_context->driver == APP_CONTEXT_DEVICE_DRIVER_VULKAN) {
         vkOptions.vulkan_api_version = VK_MAKE_API_VERSION(0, 1, 4, 0);
 
         // In order for SV_VertexID in slang to work, shader draw paremeters extension must be enabled
@@ -610,12 +723,9 @@ int AppContextInit(AppContext* app_context, SDL_WindowFlags windowFlags, bool gp
 
         app_context->shaderFormat = SDL_GPU_SHADERFORMAT_SPIRV;
         SDL_SetBooleanProperty(gpuProps, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_SPIRV_BOOLEAN, true);
-    } else if (SDL_strcmp(app_context->deviceName, APP_CONTEXT_DEVICE_DRIVER_DIRECT3D12) == 0) {
+    } else if (app_context->driver == APP_CONTEXT_DEVICE_DRIVER_DIRECT3D12) {
         app_context->shaderFormat = SDL_GPU_SHADERFORMAT_DXIL;
         SDL_SetBooleanProperty(gpuProps, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_DXIL_BOOLEAN, true);
-    } else {
-        SDL_Log("ERROR: Unsupported device driver: %s", app_context->deviceName);
-        return -1;
     }
 
     app_context->device = SDL_CreateGPUDeviceWithProperties(gpuProps);
@@ -649,6 +759,12 @@ int AppContextInit(AppContext* app_context, SDL_WindowFlags windowFlags, bool gp
     }
     TTF_SetGPUTextEngineWinding(app_context->textEngine, TTF_GPU_TEXTENGINE_WINDING_COUNTER_CLOCKWISE);
 
+    app_context->textContext = TEXTAPI_CreateContext(app_context->device);
+    if (app_context->textContext == NULL) {
+        SDL_Log("Failed to create TextAPI context for this thread.\n");
+        return -1;
+    }
+
     app_context->textSampler = SDL_CreateGPUSampler(
         app_context->device,
         &(SDL_GPUSamplerCreateInfo){
@@ -679,6 +795,10 @@ int AppContextInit(AppContext* app_context, SDL_WindowFlags windowFlags, bool gp
     }
 
     if (!AppContextLoadTextHighlightPipeline(app_context)) {
+        return -1;
+    }
+
+    if (!AppContextLoadTextureQuadPipeline(app_context)) {
         return -1;
     }
 
@@ -714,11 +834,11 @@ int AppContextTerminate(AppContext* app_context) {
 
     SDL_ReleaseGPUSampler(app_context->device, app_context->textSampler);
 
-    SDL_ReleaseGPUGraphicsPipeline(app_context->device, app_context->builtinPipelines[BUILTIN_PIPELINE_RECTANGLE]);
-    SDL_ReleaseGPUGraphicsPipeline(app_context->device, app_context->builtinPipelines[BUILTIN_PIPELINE_CIRCLE]);
-    SDL_ReleaseGPUGraphicsPipeline(app_context->device, app_context->builtinPipelines[BUILTIN_PIPELINE_TEXT]);
-    SDL_ReleaseGPUGraphicsPipeline(app_context->device, app_context->builtinPipelines[BUILTIN_PIPELINE_TEXT_CURSOR]);
+    for (int i = 0; i < BUILTIN_PIPELINE_MAX_PIPELINE_COUNT; i++) {
+        SDL_ReleaseGPUGraphicsPipeline(app_context->device, app_context->builtinPipelines[i]);
+    }
 
+    TEXTAPI_DestroyContext(app_context->textContext);
     TTF_DestroyGPUTextEngine(app_context->textEngine);
     TTF_Quit();
 

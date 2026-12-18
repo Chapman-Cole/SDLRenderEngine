@@ -22,10 +22,10 @@
 
 Clay_Dimensions measureText(Clay_StringSlice text, Clay_TextElementConfig* config, void* userData) {
     FontRegistry* registry = (FontRegistry*)userData;
-    TTF_Font* font = FontRegistryGetWithKey(registry, config->fontId);
+    TEXTAPI_Font* font = FontRegistryGetWithKey(registry, config->fontId);
 
     int width, height;
-    TTF_GetStringSize(font, text.chars, text.length, &width, &height);
+    TEXTAPI_MeasureText(font, text.chars, text.length, &width, &height);
 
     return (Clay_Dimensions){
         .width = width,
@@ -41,8 +41,8 @@ static inline void HandleClayErrors(Clay_ErrorData errorData) {
 
 Clay_ElementDeclaration sidebarItemConfig = {
     .layout = {
-        .sizing = {.width = {.size = {.minMax = {0}}, .type = CLAY__SIZING_TYPE_GROW}, .height = {.size = {.minMax = {50, 250}}, .type = CLAY__SIZING_TYPE_FIXED}},
-        .childAlignment = {.x = CLAY_ALIGN_X_CENTER, .y = CLAY_ALIGN_Y_CENTER},
+        .sizing = {.width = {.size = {.minMax = {0}}, .type = CLAY__SIZING_TYPE_GROW}, .height = {.size = {.minMax = {50, 500}}, .type = CLAY__SIZING_TYPE_FIXED}},
+        .childAlignment = {.x = CLAY_ALIGN_X_CENTER, .y = CLAY_ALIGN_Y_BOTTOM},
     },
     .backgroundColor = {27, 65, 85, 255},
     .cornerRadius = {7.0, 7.0, 7.0, 7.0},
@@ -72,6 +72,7 @@ SDL_Mutex* openFontMutex = NULL;
 char file_path[301];
 int file_path_len = 0;
 
+/*
 static void SDLCALL file_dialog_callback(void* userdata, const char* const* filelist, int filter) {
     if (!filelist) {
         SDL_Log("Failed to get the file: %s", SDL_GetError());
@@ -112,11 +113,10 @@ void open_font_hover_callback(Clay_ElementId elementId, Clay_PointerData pointer
         SDL_ShowOpenFileDialog(open_font_file_dialog_callback, NULL, appContext.window, NULL, 0, NULL, false);
     }
 }
+    */
 
 SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv) {
-    appContext.windowName = "ClayTest";
-    appContext.deviceName = APP_CONTEXT_DEVICE_DRIVER_AGNOSTIC;
-    AppContextInit(&appContext, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY, false, 1'000'00);
+    AppContextInit(&appContext, "claytest", APP_CONTEXT_DEVICE_DRIVER_AGNOSTIC, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY, false, 1'000'00);
     AppContextSetSwapchainParameters(&appContext, SDL_GPU_SWAPCHAINCOMPOSITION_SDR, SDL_GPU_PRESENTMODE_VSYNC);
     AppContextSetLatencyEasing(&appContext, 3);
 
@@ -124,7 +124,7 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv) {
     FontRegistrySet(&fontRegistry, "Hack-Regular12", font_path, 14.0f);
     HackRegular12 = FontRegistryGenKey(&fontRegistry, "Hack-Regular12");
 
-    InputContextCreate(&inputContext, &appContext, FontRegistryGetWithKey(&fontRegistry, HackRegular12), (float[4]){1.0, 1.0, 1.0, 1.0}, (float[4]){0.80, 0.80, 0.80, 1.0}, (InputContextLayout){.x = 0, .y = 0, .width = 100, .height = 100});
+    InputContextCreate(&inputContext, &appContext, FontRegistryGetWithKey(&fontRegistry, HackRegular12), &(TEXTAPI_Color){1.0, 1.0, 1.0, 1.0}, &(TEXTAPI_Color){0.80, 0.80, 0.80, 1.0}, (InputContextLayout){.x = 0, .y = 0, .width = 100, .height = 100});
     InputContextSetLayoutMode(&inputContext, INPUT_CONTEXT_LAYOUT_MODE_SCROLLABLE);
     InputContextSetTabWidth(&inputContext, 4);
 
@@ -144,6 +144,7 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv) {
 }
 
 SDL_AppResult SDL_AppIterate(void* appstate) {
+    /*
     if (SDL_TryLockMutex(openFileMutex)) {
         if (file_path_len > 0) {
             file_path[file_path_len] = '\0';
@@ -162,6 +163,7 @@ SDL_AppResult SDL_AppIterate(void* appstate) {
         }
         SDL_UnlockMutex(openFontMutex);
     }
+        */
 
     AppContextUpdate(&appContext);
     InputContextRefresh(&inputContext);
@@ -170,7 +172,6 @@ SDL_AppResult SDL_AppIterate(void* appstate) {
     renderContext.texture = NULL;
 
     if (RenderContextBegin(&renderContext, &appContext, NULL)) {
-
         Clay_SetLayoutDimensions((Clay_Dimensions){renderContext.renderWidth, renderContext.renderHeight});
         Clay_SetPointerState((Clay_Vector2){appContext.mousePixelX, appContext.mousePixelY}, appContext.isLeftMouseDown);
 
@@ -196,7 +197,7 @@ SDL_AppResult SDL_AppIterate(void* appstate) {
                      .backgroundColor = Clay_Hovered() ? (Clay_Color){255, 116, 108, 255} : (Clay_Color){27, 65, 85, 255},
                      .cornerRadius = {7.0, 7.0, 7.0, 7.0}}) {
                     CLAY_TEXT(CLAY_STRING("Open Font"), {.fontSize = 12, .fontId = HackRegular12, .textColor = {255, 255, 255, 255}});
-                    Clay_OnHover(open_font_hover_callback, NULL);
+                    // Clay_OnHover(open_font_hover_callback, NULL);
                 }
 
                 CLAY(CLAY_ID("SideBarElement1"), sidebarItemConfig) {
@@ -272,6 +273,7 @@ SDL_AppResult SDL_AppEvent(void* appstate, SDL_Event* event) {
     if (event->type == SDL_EVENT_QUIT) {
         return SDL_APP_SUCCESS;
     } else if (event->type == SDL_EVENT_KEY_DOWN) {
+        /*
         const bool* key_states = SDL_GetKeyboardState(NULL);
 
         switch (event->key.key) {
@@ -287,6 +289,7 @@ SDL_AppResult SDL_AppEvent(void* appstate, SDL_Event* event) {
             }
         } break;
         }
+        */
     }
 
     InputContextProcessEvent(&inputContext, event);

@@ -2,6 +2,7 @@
 #define FONTREGISTRY_H
 
 #include "AppContext.h"
+#include "TextAPI.h"
 
 // Important to keep this value because powers of two allow for fast indexing
 // by index = hash & (capacity - 1)
@@ -9,7 +10,7 @@
 #define FONT_REGISTRY_HASHMAP_LEN 256
 
 typedef struct FontRegistryEntry {
-    TTF_Font* font;
+    TEXTAPI_Font* font;
     char* identifier;
 } FontRegistryEntry;
 
@@ -39,11 +40,11 @@ static inline int FontRegistryCreate(FontRegistry* registry, AppContext* appCont
 // A good naming pattern for the identifier of the fonts is the name of the font with the pt size appended at the end
 int FontRegistrySet(FontRegistry* registry, const char* identifier, const char* path, float pts);
 
-TTF_Font* FontRegistryGet(FontRegistry* registry, const char* identifier);
+TEXTAPI_Font* FontRegistryGet(FontRegistry* registry, const char* identifier);
 
 FontRegistryKey FontRegistryGenKey(FontRegistry* registry, const char* identifier);
 
-TTF_Font* FontRegistryGetWithKey(FontRegistry* registry, FontRegistryKey key);
+TEXTAPI_Font* FontRegistryGetWithKey(FontRegistry* registry, FontRegistryKey key);
 
 int FontRegistryRemove(FontRegistry* registry, const char* identifier);
 

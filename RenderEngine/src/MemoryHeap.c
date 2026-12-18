@@ -97,6 +97,9 @@ void* MemoryHeap_aligned_alloc(MemoryHeap* heap, size_t size, size_t align_to) {
         align_to = MEMORY_HEAP_BASE_ALIGN;
     }
 
+    // This needs to be updated to properly account for alignment since after adding the meta data
+    // it is possible the tracker is no longer on the same byte boundary
+
     for (size_t i = 0; i < heap->len; i++) {
         QueueElement* elements = (QueueElement*)heap->arr[i].base;
         if (heap->arr[i].queue_len > 0) {
@@ -113,7 +116,17 @@ void* MemoryHeap_aligned_alloc(MemoryHeap* heap, size_t size, size_t align_to) {
             }
         }
 
+        uint8_t* trackerCopy = heap->arr[i].tracker;
         heap->arr[i].tracker = ALIGN_POINTER(heap->arr[i].tracker, align_to);
+        if (heap->arr[i].tracker - trackerCopy < ALLOCATION_METADATA_SIZE) {
+            // Ensure there is enough space for the allocation metadata
+            // and also that after adding the metadata tracker will fall on a byte boundary
+            // of align_to
+            heap->arr[i].tracker += align_to - ALLOCATION_METADATA_SIZE;
+        } else {
+            heap->arr[i].tracker -= ALLOCATION_METADATA_SIZE;
+        }
+
         if (heap->arr[i].tracker - heap->arr[i].base + size <= heap->arr[i].capacity) {
             AllocationMetadata meta_data = (AllocationMetadata)heap->arr[i].tracker;
             meta_data[ALLOCATION_METADATA_SIZE_INDEX] = size;
@@ -132,7 +145,14 @@ void* MemoryHeap_aligned_alloc(MemoryHeap* heap, size_t size, size_t align_to) {
     newBlock.queue_len = 0;
     newBlock.queue_capacity = QUEUE_CAPACITY(newBlock.capacity);
 
+    uint8_t* trackerCopy = newBlock.tracker;
     newBlock.tracker = ALIGN_POINTER(newBlock.tracker, align_to);
+    if (newBlock.tracker - trackerCopy < ALLOCATION_METADATA_SIZE) {
+        newBlock.tracker += align_to - ALLOCATION_METADATA_SIZE;
+    } else {
+        newBlock.tracker -= ALLOCATION_METADATA_SIZE;
+    }
+
     AllocationMetadata meta_data = (AllocationMetadata)newBlock.tracker;
     meta_data[ALLOCATION_METADATA_SIZE_INDEX] = size;
     meta_data[ALLOCATION_METADATA_HEAP_BLOCK_INDEX] = heap->len;

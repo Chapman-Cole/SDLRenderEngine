@@ -9,7 +9,7 @@ typedef struct GPUBuffer {
     Uint32 refCount;
 } GPUBuffer;
 
-#define GPUBUFFER_ACQUIRE_REFERENCE(gpuBuffer) ((gpuBuffer)->refCount++);
+#define GPUBUFFER_ACQUIRE_REFERENCE(gpuBuffer) ((gpuBuffer)->refCount++)
 
 static inline GPUBuffer* GPUBuffer_create(SDL_GPUDevice* device, const SDL_GPUBufferCreateInfo* createInfo) {
     GPUBuffer* gpu_buffer = (GPUBuffer*)SDL_malloc(sizeof(GPUBuffer));
