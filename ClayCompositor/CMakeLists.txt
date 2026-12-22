@@ -12,7 +12,7 @@ if (ENABLE_ASAN)
     endif()
 endif()
 
-target_include_directories(ClayCompositor PUBLIC ${sdl_ttf_header_path} "include/" ${CMAKE_SOURCE_DIR}/RenderEngine/include ${CMAKE_SOURCE_DIR}/ClayCompositor/include ${CMAKE_SOURCE_DIR}/external/clay)
+target_include_directories(ClayCompositor PUBLIC "include/" ${CMAKE_SOURCE_DIR}/RenderEngine/include ${CMAKE_SOURCE_DIR}/ClayCompositor/include ${CMAKE_SOURCE_DIR}/external/clay)
 
 target_link_libraries(ClayCompositor PUBLIC RenderEngine)
 

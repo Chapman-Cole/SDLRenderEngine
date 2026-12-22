@@ -4,7 +4,6 @@
 #include "GPUTransferContext.h"
 #include "PerformanceQuery.h"
 #include "SDL3/SDL.h"
-#include "SDL3_ttf/SDL_ttf.h"
 #include "limits.h"
 #include "TextAPI.h"
 
@@ -42,7 +41,6 @@ typedef struct AppContext {
     SDL_Window* window;
     SDL_GPUDevice* device;
     TEXTAPI_Context* textContext;
-    TTF_TextEngine* textEngine;
     SDL_GPUGraphicsPipeline* builtinPipelines[BUILTIN_PIPELINE_MAX_PIPELINE_COUNT];
     SDL_GPUSampler* textSampler;
     SDL_GPUShaderFormat shaderFormat;

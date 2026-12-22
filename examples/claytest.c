@@ -6,20 +6,6 @@
 #include "SDL3/SDL_main.h"
 #include "SDLRenderEngine.h"
 
-#define RGBA_TO_F(r, g, b, a) ((float[4]){(float)(r) / 255.0f, (float)(g) / 255.0f, (float)(b) / 255.0f, (float)(a) / 255.0f})
-
-// expects capital letters
-#define CHAR_TO_HEX_NUMBER(c) (((char)(c) - 65) < 0 ? ((char)(c) - 48) : (10 + (char)(c) - 65))
-
-// string must be at least 6 characters long (alpha should be a float between 0 and 255)
-// expects capital letters
-#define HEX_COLOR_TO_F(hexStr, alpha)                                       \
-    RGBA_TO_F(                                                              \
-        CHAR_TO_HEX_NUMBER(hexStr[1]) + 16 * CHAR_TO_HEX_NUMBER(hexStr[0]), \
-        CHAR_TO_HEX_NUMBER(hexStr[3]) + 16 * CHAR_TO_HEX_NUMBER(hexStr[2]), \
-        CHAR_TO_HEX_NUMBER(hexStr[5]) + 16 * CHAR_TO_HEX_NUMBER(hexStr[4]), \
-        alpha)
-
 Clay_Dimensions measureText(Clay_StringSlice text, Clay_TextElementConfig* config, void* userData) {
     FontRegistry* registry = (FontRegistry*)userData;
     TEXTAPI_Font* font = FontRegistryGetWithKey(registry, config->fontId);
@@ -42,7 +28,7 @@ static inline void HandleClayErrors(Clay_ErrorData errorData) {
 Clay_ElementDeclaration sidebarItemConfig = {
     .layout = {
         .sizing = {.width = {.size = {.minMax = {0}}, .type = CLAY__SIZING_TYPE_GROW}, .height = {.size = {.minMax = {50, 500}}, .type = CLAY__SIZING_TYPE_FIXED}},
-        .childAlignment = {.x = CLAY_ALIGN_X_CENTER, .y = CLAY_ALIGN_Y_BOTTOM},
+        .childAlignment = {.x = CLAY_ALIGN_X_CENTER, .y = CLAY_ALIGN_Y_CENTER},
     },
     .backgroundColor = {27, 65, 85, 255},
     .cornerRadius = {7.0, 7.0, 7.0, 7.0},
@@ -72,7 +58,6 @@ SDL_Mutex* openFontMutex = NULL;
 char file_path[301];
 int file_path_len = 0;
 
-/*
 static void SDLCALL file_dialog_callback(void* userdata, const char* const* filelist, int filter) {
     if (!filelist) {
         SDL_Log("Failed to get the file: %s", SDL_GetError());
@@ -113,7 +98,6 @@ void open_font_hover_callback(Clay_ElementId elementId, Clay_PointerData pointer
         SDL_ShowOpenFileDialog(open_font_file_dialog_callback, NULL, appContext.window, NULL, 0, NULL, false);
     }
 }
-    */
 
 SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv) {
     AppContextInit(&appContext, "claytest", APP_CONTEXT_DEVICE_DRIVER_AGNOSTIC, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY, false, 1'000'00);
@@ -144,7 +128,6 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv) {
 }
 
 SDL_AppResult SDL_AppIterate(void* appstate) {
-    /*
     if (SDL_TryLockMutex(openFileMutex)) {
         if (file_path_len > 0) {
             file_path[file_path_len] = '\0';
@@ -163,7 +146,6 @@ SDL_AppResult SDL_AppIterate(void* appstate) {
         }
         SDL_UnlockMutex(openFontMutex);
     }
-        */
 
     AppContextUpdate(&appContext);
     InputContextRefresh(&inputContext);
@@ -197,7 +179,7 @@ SDL_AppResult SDL_AppIterate(void* appstate) {
                      .backgroundColor = Clay_Hovered() ? (Clay_Color){255, 116, 108, 255} : (Clay_Color){27, 65, 85, 255},
                      .cornerRadius = {7.0, 7.0, 7.0, 7.0}}) {
                     CLAY_TEXT(CLAY_STRING("Open Font"), {.fontSize = 12, .fontId = HackRegular12, .textColor = {255, 255, 255, 255}});
-                    // Clay_OnHover(open_font_hover_callback, NULL);
+                    Clay_OnHover(open_font_hover_callback, NULL);
                 }
 
                 CLAY(CLAY_ID("SideBarElement1"), sidebarItemConfig) {
@@ -273,7 +255,6 @@ SDL_AppResult SDL_AppEvent(void* appstate, SDL_Event* event) {
     if (event->type == SDL_EVENT_QUIT) {
         return SDL_APP_SUCCESS;
     } else if (event->type == SDL_EVENT_KEY_DOWN) {
-        /*
         const bool* key_states = SDL_GetKeyboardState(NULL);
 
         switch (event->key.key) {
@@ -289,7 +270,6 @@ SDL_AppResult SDL_AppEvent(void* appstate, SDL_Event* event) {
             }
         } break;
         }
-        */
     }
 
     InputContextProcessEvent(&inputContext, event);

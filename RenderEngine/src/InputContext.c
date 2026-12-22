@@ -2,7 +2,6 @@
 #include "DynamicArray.h"
 #include "utf8helpers.h"
 #include <SDL3/SDL_log.h>
-#include <SDL3_ttf/SDL_ttf.h>
 
 // expects capital letters
 #define CHAR_TO_HEX_NUMBER(c) (((char)(c) - 65) < 0 ? ((char)(c) - 48) : (10 + (char)(c) - 65))
@@ -499,6 +498,9 @@ int InputContextClear(InputContext* inputContext) {
 
     inputContext->highlightStartIndex = 0;
     inputContext->highlightStartLineIndex = 0;
+
+    inputContext->maxHeight = 0;
+    inputContext->maxLineWidth = 0;
 
     inputContext->flags = (uint32_t)(0);
 
@@ -1185,9 +1187,11 @@ static inline void InputContextUpdateLine(InputContext* inputContext, int index,
 
     InputContextGenerateGPUBuffersForLine(inputContext, renderInfo, index);
 
-    inputContext->maxHeight += inputContext->line_spacing;
-    if (renderInfo->textWidth > inputContext->maxLineWidth) {
-        inputContext->maxLineWidth = renderInfo->textWidth;
+    if (fontWasChanged) {
+        inputContext->maxHeight += inputContext->line_spacing;
+        if (renderInfo->textWidth > inputContext->maxLineWidth) {
+            inputContext->maxLineWidth = renderInfo->textWidth;
+        }
     }
 }
 
@@ -1218,11 +1222,11 @@ int InputContextRefresh(InputContext* inputContext) {
             inputContext->maxHeight = 0;
 
             for (int i = 0; i < inputContext->buffer.len; i++) {
-                InputContextUpdateLine(inputContext, i, fontWasChanged);
+                InputContextUpdateLine(inputContext, i, true);
             }
         } else {
             for (int i = 0; i < inputContext->modifiedLines.len; i++) {
-                InputContextUpdateLine(inputContext, inputContext->modifiedLines.arr[i], false);
+                InputContextUpdateLine(inputContext, inputContext->modifiedLines.arr[i], true);
             }
         }
 
@@ -1239,6 +1243,13 @@ int InputContextRefresh(InputContext* inputContext) {
         inputContext->scrollMaxVerticalOffset = inputContext->maxHeight - inputContext->layout.height;
         if (inputContext->scrollMaxVerticalOffset < 0) {
             inputContext->scrollMaxVerticalOffset = 0;
+        }
+
+        SDL_GPUFence* fence = NULL;
+        APP_CONTEXT_FLUSH_TRANSFER_CONTEXT(*inputContext->app_context, &fence);
+        if (fence != NULL) {
+            SDL_WaitForGPUFences(inputContext->app_context->device, true, (SDL_GPUFence*[]){fence}, 1);
+            SDL_ReleaseGPUFence(inputContext->app_context->device, fence);
         }
     }
 
@@ -1305,7 +1316,12 @@ int InputContextRefresh(InputContext* inputContext) {
                 Uint32 code_width = step_back_by_grapheme((const char*)inputContext->buffer.arr[inputContext->cursorLine].arr, &string_copy);
 
                 int codeWidth, codeHeight;
-                TEXTAPI_MeasureText(inputContext->font, string_copy, code_width, &codeWidth, &codeHeight);
+                if (code_width > 0) {
+                    TEXTAPI_MeasureText(inputContext->font, string_copy, code_width, &codeWidth, &codeHeight);
+                } else {
+                    codeWidth = 0;
+                    codeHeight = 0;
+                }
                 InputContextSetHorizontalScrollOffset(inputContext, inputContext->scrollHorizontalOffset + codeWidth);
 
                 if (inputContext->cursorX - inputContext->scrollHorizontalOffset > inputContext->layout.width) {
@@ -1328,7 +1344,8 @@ int InputContextRefresh(InputContext* inputContext) {
     if (
         inputContext->flags & INPUT_CONTEXT_BUFFER_WAS_MODIFIED ||
         inputContext->flags & INPUT_CONTEXT_CURSOR_WAS_MODIFIED ||
-        inputContext->flags & INPUT_CONTEXT_LAYOUT_WAS_MODIFIED) {
+        inputContext->flags & INPUT_CONTEXT_LAYOUT_WAS_MODIFIED ||
+        inputContext->flags & INPUT_CONTEXT_FONT_WAS_CHANGED) {
         UpdateRenderIndexBounds(inputContext);
     }
 
@@ -1349,6 +1366,12 @@ int InputContextOpenFile(InputContext* inputContext, const char* file_path) {
         return -1;
     }
 
+    struct CharArray {
+        char* arr;
+        size_t len;
+        size_t capacity;
+    } file_array = {.arr = file_buffer, .len = file_buffer_len, .capacity = file_buffer_len};
+
     const char* file_buffer_copy = (const char*)file_buffer;
 
     size_t psLen = file_buffer_len;
@@ -1361,7 +1384,7 @@ int InputContextOpenFile(InputContext* inputContext, const char* file_path) {
         int code_width = psLenCopy - psLen;
 
         if (code == '\n') {
-            InputContextBufferInsert(inputContext, &file_buffer[startByteOffset], currByteOffset - startByteOffset);
+            InputContextBufferInsert(inputContext, &file_array.arr[startByteOffset], currByteOffset - startByteOffset);
             InputContextModifiedLinesAppend(inputContext, inputContext->cursorLine);
 
             TextLine newLine;
@@ -1394,8 +1417,15 @@ int InputContextOpenFile(InputContext* inputContext, const char* file_path) {
             InputContextModifiedLinesAppend(inputContext, inputContext->cursorLine);
 
             startByteOffset = currByteOffset + code_width;
+        } else if (code == '\t') {
+            file_array.arr[currByteOffset] = ' ';
+            for (int i = 0; i < inputContext->tabWidth - 1; i++) {
+                DYNAMIC_ARRAY_INSERT(file_array, currByteOffset, ' ');
+            }
+            file_buffer_copy = file_array.arr + currByteOffset + code_width;
+            psLen += inputContext->tabWidth - 1;
         } else if (psLen == 0) {
-            InputContextBufferInsert(inputContext, &file_buffer[startByteOffset], file_buffer_len - startByteOffset);
+            InputContextBufferInsert(inputContext, &file_array.arr[startByteOffset], file_array.len - startByteOffset);
             InputContextModifiedLinesAppend(inputContext, inputContext->cursorLine);
             break;
         }
@@ -1407,6 +1437,6 @@ int InputContextOpenFile(InputContext* inputContext, const char* file_path) {
 
     inputContext->flags |= INPUT_CONTEXT_BUFFER_WAS_MODIFIED;
 
-    SDL_free(file_buffer);
+    DYNAMIC_ARRAY_FREE(file_array);
     return 0;
 }

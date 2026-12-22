@@ -30,8 +30,6 @@ SDL_Mutex* fontMutex;
 
 TEXTAPI_Font* testFont = NULL;
 
-/*
-
 // This code is just based on the example from the SDL3 wiki: https://wiki.libsdl.org/SDL3/SDL_DialogFileCallback
 static void SDLCALL file_dialog_callback(void* userdata, const char* const* filelist, int filter) {
     if (!filelist) {
@@ -94,7 +92,6 @@ static void SDLCALL font_fallback_callback(void* userdata, const char* const* fi
 
     SDL_UnlockMutex(fontMutex);
 }
-    */
 
 SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv) {
     AppContextInit(&appContext, "main", APP_CONTEXT_DEVICE_DRIVER_AGNOSTIC, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY, false, 1'000'000);
@@ -119,7 +116,6 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv) {
 }
 
 SDL_AppResult SDL_AppIterate(void* appstate) {
-    /*
     if (SDL_TryLockMutex(fontMutex)) {
         if (fontWasUpdated == true) {
             fontWasUpdated = false;
@@ -133,40 +129,39 @@ SDL_AppResult SDL_AppIterate(void* appstate) {
 
         if (fallbackWasUpdated == true) {
             fallbackWasUpdated = false;
-            FontRegistrySet(&fontRegistry, fallbackNameNoExtensions, fallbackPath, file_dialog_font_size);
-            TTF_AddFallbackFont(inputContext.font, FontRegistryGet(&fontRegistry, fallbackNameNoExtensions));
+            TEXTAPI_ClearFallbackFonts(inputContext.font);
+            TEXTAPI_AddFallbackFont(inputContext.font, fallbackPath, 0);
         }
         SDL_UnlockMutex(fontMutex);
     }
-        */
 
     AppContextUpdate(&appContext);
     InputContextRefresh(&inputContext);
-
-    static char buff[200] = {0};
-    static int buffLen = 0;
-    static double fps_counter = 0.0;
-    static int frame_counter = 0;
-    static double fps_time_tracker = 0.0;
-
-    fps_counter += 1.0 / appContext.frameDeltaTime;
-    fps_time_tracker += appContext.frameDeltaTime;
-    frame_counter++;
-
-    if (fps_time_tracker >= 0.2) {
-        SDL_snprintf(buff, 200, "FPS: %d", (int)(fps_counter / (double)frame_counter));
-
-        GPUTextUpdate(&fpsText, buff, buffLen);
-
-        fps_counter = 0.0;
-        frame_counter = 0;
-        fps_time_tracker = 0.0;
-    }
 
     RenderContext renderContext = {0};
     renderContext.texture = NULL;
 
     if (RenderContextBegin(&renderContext, &appContext, NULL)) {
+        static char buff[200] = {0};
+        static int buffLen = 0;
+        static double fps_counter = 0.0;
+        static int frame_counter = 0;
+        static double fps_time_tracker = 0.0;
+
+        fps_counter += 1.0 / appContext.frameDeltaTime;
+        fps_time_tracker += appContext.frameDeltaTime;
+        frame_counter++;
+
+        if (fps_time_tracker >= 0.2) {
+            SDL_snprintf(buff, 200, "FPS: %d", (int)(fps_counter / (double)frame_counter));
+
+            GPUTextUpdate(&fpsText, buff, buffLen);
+
+            fps_counter = 0.0;
+            frame_counter = 0;
+            fps_time_tracker = 0.0;
+        }
+
         InputContextUpdateLayout(&inputContext, (InputContextLayout){.x = 0, .y = 0, .width = renderContext.renderWidth, .height = renderContext.renderHeight});
 
         DrawText(&renderContext, &fpsText, (float[2]){renderContext.renderWidth - fpsText.width, renderContext.renderHeight - fpsText.height});
@@ -183,7 +178,6 @@ SDL_AppResult SDL_AppEvent(void* appstate, SDL_Event* event) {
     if (event->type == SDL_EVENT_QUIT) {
         return SDL_APP_SUCCESS;
     } else if (event->type == SDL_EVENT_KEY_DOWN) {
-        /*
         const bool* key_states = SDL_GetKeyboardState(NULL);
         switch (event->key.key) {
         case SDLK_O: {
@@ -204,7 +198,6 @@ SDL_AppResult SDL_AppEvent(void* appstate, SDL_Event* event) {
             }
         } break;
         }
-        */
     }
 
     InputContextProcessEvent(&inputContext, event);

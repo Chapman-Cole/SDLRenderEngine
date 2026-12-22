@@ -426,7 +426,7 @@ void DrawInputContext(RenderContext* renderContext, InputContext* inputContext) 
                         startIndex,
                         &offsetX, &tempY);
                 }
-            } else {
+            } else if (startIndex > endIndex) {
                 TEXTAPI_MeasureText(
                     inputContext->font,
                     &inputContext->buffer.arr[startLineIndex].arr[endIndex],
@@ -600,11 +600,16 @@ void DrawInputContext(RenderContext* renderContext, InputContext* inputContext) 
                         TEXTAPI_MeasureText(inputContext->font, " ", 1, &nextLineWidth, &nextLineHeight);
                     }
                 } else {
-                    TEXTAPI_MeasureText(
-                        inputContext->font,
-                        inputContext->buffer.arr[i + 1].arr,
-                        endIndex,
-                        &nextLineWidth, &nextLineHeight);
+                    if (endIndex > 0) {
+                        TEXTAPI_MeasureText(
+                            inputContext->font,
+                            inputContext->buffer.arr[i + 1].arr,
+                            endIndex,
+                            &nextLineWidth, &nextLineHeight);
+                    } else {
+                        nextLineWidth = 0;
+                        nextLineHeight = 0;
+                    }
                 }
 
                 highlightFlags = HIGHLIGHT_BOTTOM_LEFT_NO_BEZEL;

@@ -24,7 +24,8 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv) {
 
     font = TEXTAPI_LoadFont(appContext.textContext, "/home/cole/Fonts/Google_Sans_Code/static/GoogleSansCode-Regular.ttf", 0, 24.0f, 96 * appContext.displayScale, 96 * appContext.displayScale);
 
-    GPUTextCreate(&textObj1, &appContext, font, "|This is some text|\n|Even more text|", 0, &(TEXTAPI_Color){1.0f, 1.0f, 1.0f, 1.0f});
+    GPUTextCreate(&textObj1, &appContext, font, "This is a test to see how well this works", 0, &(TEXTAPI_Color){1.0f, 1.0f, 1.0f, 1.0f});
+    TEXTAPI_MeasureText(textObj1.font, textObj1.string, textObj1.string_len, &textObj1.width, &textObj1.height);
 
     GPUTextCreate(&fpsDisplay, &appContext, font, "FPS", 0, &(TEXTAPI_Color){1.0f, 1.0f, 1.0f, 1.0f});
 
@@ -50,7 +51,7 @@ SDL_AppResult SDL_AppIterate(void* appstate) {
 
         Uint32 frameAverage = SDL_lroundf(fpsRunningTotal / (float)(frameCount));
         char tempBuff[256];
-        int buffLen = SDL_snprintf(tempBuff, 256, "FPS: (%d)", frameAverage);
+        int buffLen = SDL_snprintf(tempBuff, 256, "FPS: %d", frameAverage);
 
         GPUTextUpdate(&fpsDisplay, tempBuff, buffLen);
     }

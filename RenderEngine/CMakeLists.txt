@@ -28,14 +28,15 @@ find_package(SDL3 REQUIRED)
 # Vulkan is only required to get the macro for making the api version
 find_package(Vulkan REQUIRED)
 
-# Find SDL_ttf on system path
-find_package(SDL3_ttf REQUIRED)
-
 find_package(Freetype REQUIRED)
 
-target_include_directories(RenderEngine PUBLIC SDL3_ttf::SDL3_ttf "include/" ${CMAKE_SOURCE_DIR})
+find_package(harfbuzz REQUIRED)
 
-target_link_libraries(RenderEngine PUBLIC SDL3::SDL3 SDL3_ttf::SDL3_ttf PRIVATE Vulkan::Vulkan utf8proc Freetype::Freetype)
+find_package(plutosvg REQUIRED)
+
+target_include_directories(RenderEngine PUBLIC "include/" ${CMAKE_SOURCE_DIR})
+
+target_link_libraries(RenderEngine PUBLIC SDL3::SDL3 PRIVATE m Vulkan::Vulkan utf8proc Freetype::Freetype harfbuzz::harfbuzz plutosvg::plutosvg)
 
 add_dependencies(RenderEngine BuiltinShaders CompiledShaders)
 

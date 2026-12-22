@@ -3,12 +3,16 @@
 #include "GPUTransferContext.h"
 #include "HashMap.h"
 #include "freetype2/ft2build.h"
+#include "harfbuzz/hb.h"
+#include "plutosvg-ft.h"
+#include "utf8helpers.h"
 #include FT_FREETYPE_H
+#include FT_MODULE_H
 
 #define TEXTURE_ATLAS_WIDTH 2048
 #define TEXTURE_ATLAS_HEIGHT 2048
 
-#define BASE_TRANSFER_CONTEXT_SIZE 1'000'000
+#define BASE_TRANSFER_CONTEXT_SIZE 100'000
 
 typedef struct TEXTAPI_Glyph {
     // For the glyphs, a Y-Up system is used
@@ -49,11 +53,24 @@ struct TEXTAPI_Context {
     SDL_GPUDevice* device;
 };
 
+typedef struct TEXTAPI_FontArray {
+    TEXTAPI_Font** arr;
+    size_t len;
+    size_t capacity;
+} TEXTAPI_FontArray;
+
 struct TEXTAPI_Font {
     FT_Face face;
     TEXTAPI_Glyph_Hashmap glyphHashmap;
     TEXTAPI_TextureAtlasArray atlasArray;
     TEXTAPI_Context* context;
+    hb_blob_t* hb_blob;
+    hb_face_t* hb_face;
+    hb_font_t* hb_font;
+    TEXTAPI_FontArray fallbackFonts;
+    float pt_size;
+    uint32_t hdpi;
+    uint32_t vdpi;
 };
 
 static void TEXTAPI_DrawBitmap(TEXTAPI_PixelBuffer* pixelBuffer, FT_Bitmap* bitmap, int64_t x, int64_t y) {
@@ -102,7 +119,8 @@ static void TEXTAPI_DrawBitmap(TEXTAPI_PixelBuffer* pixelBuffer, FT_Bitmap* bitm
 static inline TEXTAPI_Glyph* TEXTAPI_GetGlyph(TEXTAPI_Font* font, Uint32 glyphID) {
     TEXTAPI_Glyph* glyph = HASH_MAP_UINT32_GET_PTR(font->glyphHashmap, glyphID);
     if (glyph == NULL) {
-        FT_Error error = FT_Load_Glyph(font->face, glyphID, FT_LOAD_DEFAULT);
+        FT_Error error = FT_Load_Glyph(font->face, glyphID, FT_LOAD_DEFAULT | FT_LOAD_COLOR);
+
         error = FT_Render_Glyph(font->face->glyph, FT_RENDER_MODE_NORMAL);
 
         TEXTAPI_PixelBuffer pixbuf;
@@ -229,6 +247,11 @@ TEXTAPI_Context* TEXTAPI_CreateContext(SDL_GPUDevice* device) {
         return NULL;
     }
 
+    if (FT_Property_Set(context->library, "ot-svg", "svg-hooks", &plutosvg_ft_hooks)) {
+        SDL_Log("Failed to set plutosvg hooks for freetype rendering.");
+        return NULL;
+    }
+
     return context;
 }
 
@@ -333,7 +356,41 @@ TEXTAPI_Font* TEXTAPI_LoadFont(TEXTAPI_Context* context, const char* path, uint3
 
     DYNAMIC_ARRAY_APPEND(font->atlasArray, ((TEXTAPI_TextureAtlas){.atlas = initialAtlas, .x = 0, .y = 0, .currLineMaxHeight = 0}));
 
+    font->hb_blob = hb_blob_create_from_file(file_path);
+    font->hb_face = hb_face_create(font->hb_blob, 0);
+    font->hb_font = hb_font_create(font->hb_face);
+
+    // pixel_size = pt_size * (DPI / 72)
+    int pt_pixel_size_x = SDL_lroundf(pt_size * hdpi / 72.0f);
+    int pt_pixel_size_y = SDL_lroundf(pt_size * vdpi / 72.0f);
+    // Multiply by 64 to match the freetype format of reserving 6 bits for a fixed point fraction representation
+    hb_font_set_scale(font->hb_font, pt_pixel_size_x * 64, pt_pixel_size_y * 64);
+
+    font->pt_size = pt_size;
+    font->hdpi = hdpi;
+    font->vdpi = vdpi;
+
+    DYNAMIC_ARRAY_INIT(font->fallbackFonts);
+
     return font;
+}
+
+bool TEXTAPI_AddFallbackFont(TEXTAPI_Font* font, const char* path, uint32_t len) {
+    TEXTAPI_Font* fallbackFont = TEXTAPI_LoadFont(font->context, path, len, font->pt_size, font->hdpi, font->vdpi);
+    if (fallbackFont == NULL) {
+        return false;
+    }
+
+    DYNAMIC_ARRAY_APPEND(font->fallbackFonts, fallbackFont);
+
+    return true;
+}
+
+void TEXTAPI_ClearFallbackFonts(TEXTAPI_Font* font) {
+    for (unsigned int i = 0; i < font->fallbackFonts.len; i++) {
+        TEXTAPI_CloseFont(font->fallbackFonts.arr[i]);
+    }
+    DYNAMIC_ARRAY_FREE(font->fallbackFonts);
 }
 
 void TEXTAPI_CloseFont(TEXTAPI_Font* font) {
@@ -344,83 +401,17 @@ void TEXTAPI_CloseFont(TEXTAPI_Font* font) {
 
     HASH_MAP_UINT32_FREE(font->glyphHashmap);
     FT_Done_Face(font->face);
+
+    hb_font_destroy(font->hb_font);
+    hb_face_destroy(font->hb_face);
+    hb_blob_destroy(font->hb_blob);
+
+    for (size_t i = 0; i < font->fallbackFonts.len; i++) {
+        TEXTAPI_CloseFont(font->fallbackFonts.arr[i]);
+    }
+    DYNAMIC_ARRAY_FREE(font->fallbackFonts);
+
     SDL_free(font);
-}
-
-TEXTAPI_PixelBuffer* TEXTAPI_DrawString(TEXTAPI_Font* font, const char* string, uint32_t len) {
-    if (len == 0) {
-        len = SDL_strlen(string);
-    }
-
-    Uint32 pixbufWidth = 0;
-    Uint32 pixbufHeight = font->face->size->metrics.height >> 6;
-    Uint32 tempWidth = 0;
-
-    Uint32 maximumDescender = 0;
-
-    size_t psLen = len;
-    const char* stringCopy = string;
-    while (psLen > 0) {
-        Uint32 code = SDL_StepUTF8(&stringCopy, &psLen);
-        FT_UInt glyphIndex = FT_Get_Char_Index(font->face, code);
-        FT_Load_Glyph(font->face, glyphIndex, FT_LOAD_BITMAP_METRICS_ONLY);
-
-        Uint32 glyphDescender = 0;
-        // Some characters like '<' can have a horiBearingY that is larger than the glyph height, which
-        // cause glyphDescender to wrap around to larger numbers because it is unsigned
-        if (font->face->glyph->metrics.height > font->face->glyph->metrics.horiBearingY) {
-            glyphDescender = (font->face->glyph->metrics.height - font->face->glyph->metrics.horiBearingY) >> 6;
-        }
-
-        if (glyphDescender > maximumDescender) {
-            maximumDescender = glyphDescender;
-        }
-
-        if (code == '\n') {
-            pixbufHeight += font->face->size->metrics.height >> 6;
-            if (tempWidth > pixbufWidth) {
-                pixbufWidth = tempWidth;
-            }
-            tempWidth = 0;
-        } else {
-            tempWidth += font->face->glyph->advance.x >> 6;
-        }
-    }
-
-    // Make sure to account for maximum descender width so the text actually fits
-    pixbufWidth += maximumDescender;
-
-    if (tempWidth > pixbufWidth) {
-        pixbufWidth = tempWidth;
-    }
-
-    TEXTAPI_PixelBuffer* pixbuf = TEXTAPI_CreatePixelBuffer(pixbufWidth, pixbufHeight);
-
-    SDL_memset(pixbuf->pixels, 0, pixbuf->height * pixbuf->pitch);
-
-    psLen = len;
-    stringCopy = string;
-    FT_Int32 loadFlags = FT_LOAD_RENDER;
-    if (FT_HAS_COLOR(font->face)) {
-        loadFlags = FT_LOAD_COLOR;
-    }
-
-    int64_t pen_x = 0;
-    int64_t pen_y = font->face->size->metrics.height >> 6;
-    while (psLen > 0) {
-        Uint32 code = SDL_StepUTF8(&stringCopy, &psLen);
-        if (code == '\n') {
-            pen_y += font->face->size->metrics.height >> 6;
-            pen_x = 0;
-            continue;
-        }
-
-        FT_Load_Char(font->face, code, loadFlags);
-        TEXTAPI_DrawBitmap(pixbuf, &font->face->glyph->bitmap, pen_x + font->face->glyph->bitmap_left, pen_y - font->face->glyph->bitmap_top);
-        pen_x += font->face->glyph->advance.x >> 6;
-    }
-
-    return pixbuf;
 }
 
 TEXTAPI_PixelBuffer* TEXTAPI_CreatePixelBuffer(Uint32 width, Uint32 height) {
@@ -464,98 +455,203 @@ TEXTAPI_RenderInfo* TEXTAPI_GenRenderInfoFromString(TEXTAPI_Font* font, TEXTAPI_
     TEXTAPI_AtlasSequenceArray infoArray;
     DYNAMIC_ARRAY_INIT(infoArray);
 
-    const char* string_copy = string;
-    size_t psLen = len;
+    Uint32 textWidth = 0;
+    Uint32 textHeight = 0;
+    Uint32 tempTextWidth = 0;
 
-    uint32_t textWidth, textHeight;
-    uint32_t lineCount = TEXTAPI_MeasureText(font, string, len, &textWidth, &textHeight);
+    Uint32 lineCount = 0;
+
+    const char* string_copy = &string[len];
+    const char* string_copy_copy = string_copy;
+
+    size_t byte_start = len;
+    size_t byte_end = len;
+
+    while (true) {
+        Uint32 code = SDL_StepBackUTF8(string, &string_copy);
+        size_t codeWidth = (size_t)(string_copy_copy - string_copy);
+        byte_start -= codeWidth;
+
+        if (code == '\n' || string_copy == string) {
+            size_t true_byte_start = 0;
+            if (code == '\n') {
+                true_byte_start = byte_start + 1;
+            }
+
+            hb_buffer_t* buff = hb_buffer_create();
+            hb_buffer_add_utf8(buff, &string[true_byte_start], byte_end - true_byte_start, 0, -1);
+            hb_buffer_set_direction(buff, HB_DIRECTION_LTR);
+            hb_buffer_set_script(buff, HB_SCRIPT_LATIN);
+            hb_buffer_set_language(buff, hb_language_from_string("en", -1));
+
+            hb_shape(font->hb_font, buff, NULL, 0);
+
+            unsigned int glyph_count = hb_buffer_get_length(buff);
+            hb_glyph_info_t* glyph_info = hb_buffer_get_glyph_infos(buff, NULL);
+            hb_glyph_position_t* glyph_pos = hb_buffer_get_glyph_positions(buff, NULL);
+
+            int64_t pen_x = 0;
+            int64_t pen_y = textHeight;
+
+            for (unsigned int i = 0; i < glyph_count; i++) {
+                hb_glyph_info_t* new_glyph_info = glyph_info;
+                hb_glyph_position_t* new_glyph_pos = glyph_pos;
+                hb_buffer_t* subBuffer = NULL;
+
+                TEXTAPI_Font* curr_font = font;
+
+                uint32_t subGlyphIndexStart = i;
+                uint32_t subGlyphIndexEnd = i + 1;
+
+                if (glyph_info[i].codepoint == 0 && font->fallbackFonts.len > 0) {
+                    uint32_t subTextStart = true_byte_start + glyph_info[i].cluster;
+                    uint32_t subTextEnd = len;
+
+                    uint32_t finalClusterValue = glyph_info[i].cluster;
+                    unsigned int final_i_index = glyph_count > 0 ? glyph_count - 1 : 0;
+                    for (unsigned int j = i + 1; j < glyph_count; j++) {
+                        if (glyph_info[j].cluster > finalClusterValue) {
+                            finalClusterValue = glyph_info[j].cluster;
+                            subTextEnd = true_byte_start + finalClusterValue;
+                            // The -1 is to account for the automatic addition to i at the end of the loop
+                            final_i_index = j - 1;
+                            break;
+                        }
+                    }
+
+                    i = final_i_index;
+
+                    subBuffer = hb_buffer_create();
+                    hb_buffer_add_utf8(subBuffer, &string[subTextStart], subTextEnd - subTextStart, 0, -1);
+                    hb_buffer_set_direction(subBuffer, HB_DIRECTION_LTR);
+                    hb_buffer_set_script(subBuffer, HB_SCRIPT_LATIN);
+                    hb_buffer_set_language(subBuffer, hb_language_from_string("en", -1));
+
+                    hb_shape(font->fallbackFonts.arr[0]->hb_font, subBuffer, NULL, 0);
+
+                    unsigned int sub_buffer_glyph_count = hb_buffer_get_length(subBuffer);
+                    new_glyph_info = hb_buffer_get_glyph_infos(subBuffer, NULL);
+                    new_glyph_pos = hb_buffer_get_glyph_positions(subBuffer, NULL);
+
+                    subGlyphIndexStart = 0;
+                    subGlyphIndexEnd = sub_buffer_glyph_count;
+
+                    curr_font = font->fallbackFonts.arr[0];
+                }
+
+                for (unsigned int j = subGlyphIndexStart; j < subGlyphIndexEnd; j++) {
+                    tempTextWidth += new_glyph_pos[j].x_advance >> 6;
+
+                    TEXTAPI_Glyph* glyph = TEXTAPI_GetGlyph(curr_font, new_glyph_info[j].codepoint);
+
+                    if (glyph->width == 0 || glyph->height == 0) {
+                        pen_x += new_glyph_pos[j].x_advance >> 6;
+                        continue;
+                    }
+
+                    TEXTAPI_AtlasSequence* curr_sequence = NULL;
+                    for (unsigned int k = 0; k < infoArray.len; k++) {
+                        if (curr_font->atlasArray.arr[glyph->textureIndex].atlas == infoArray.arr[k].atlas) {
+                            curr_sequence = &infoArray.arr[k];
+                        }
+                    }
+
+                    if (curr_sequence == NULL) {
+                        TEXTAPI_AtlasSequence sequence;
+                        sequence.atlas = curr_font->atlasArray.arr[glyph->textureIndex].atlas;
+                        sequence.imageType = TEXTAPI_SEQUENCE_IMAGE_TYPE_ALPHA_ONLY; // Add the color type later on
+                        DYNAMIC_ARRAY_INIT(sequence.vertices);
+                        DYNAMIC_ARRAY_INIT(sequence.indices);
+                        DYNAMIC_ARRAY_APPEND(infoArray, sequence);
+                        curr_sequence = &infoArray.arr[infoArray.len - 1];
+                    }
+
+                    int startVertexIndex = curr_sequence->vertices.len;
+
+                    int glyph_pen_offset_x = (new_glyph_pos[j].x_offset >> 6) + glyph->bitmap_left;
+                    int glyph_pen_offset_y = (new_glyph_pos[j].y_offset >> 6) + (glyph->bitmap_top - glyph->height);
+
+                    TEXTAPI_Vertex bottomLeftCorner;
+                    bottomLeftCorner.pos.x = pen_x + glyph_pen_offset_x;
+                    bottomLeftCorner.pos.y = pen_y + glyph_pen_offset_y;
+                    bottomLeftCorner.tex.u = (float)(glyph->offsetX) / (float)(TEXTURE_ATLAS_WIDTH);
+                    bottomLeftCorner.tex.v = (float)(glyph->offsetY + glyph->height) / (float)(TEXTURE_ATLAS_HEIGHT);
+                    bottomLeftCorner.color = *baseColor;
+
+                    DYNAMIC_ARRAY_APPEND(curr_sequence->vertices, bottomLeftCorner);
+
+                    TEXTAPI_Vertex bottomRightCorner;
+                    bottomRightCorner.pos.x = pen_x + glyph->width + glyph_pen_offset_x;
+                    bottomRightCorner.pos.y = pen_y + glyph_pen_offset_y;
+                    bottomRightCorner.tex.u = (float)(glyph->offsetX + glyph->width) / (float)(TEXTURE_ATLAS_WIDTH);
+                    bottomRightCorner.tex.v = (float)(glyph->offsetY + glyph->height) / (float)(TEXTURE_ATLAS_HEIGHT);
+                    bottomRightCorner.color = *baseColor;
+
+                    DYNAMIC_ARRAY_APPEND(curr_sequence->vertices, bottomRightCorner);
+
+                    TEXTAPI_Vertex topLeftCorner;
+                    topLeftCorner.pos.x = pen_x + glyph_pen_offset_x;
+                    topLeftCorner.pos.y = pen_y + glyph->height + glyph_pen_offset_y;
+                    topLeftCorner.tex.u = (float)(glyph->offsetX) / (float)(TEXTURE_ATLAS_WIDTH);
+                    topLeftCorner.tex.v = (float)(glyph->offsetY) / (float)(TEXTURE_ATLAS_HEIGHT);
+                    topLeftCorner.color = *baseColor;
+
+                    DYNAMIC_ARRAY_APPEND(curr_sequence->vertices, topLeftCorner);
+
+                    TEXTAPI_Vertex topRightCorner;
+                    topRightCorner.pos.x = pen_x + glyph->width + glyph_pen_offset_x;
+                    topRightCorner.pos.y = pen_y + glyph->height + glyph_pen_offset_y;
+                    topRightCorner.tex.u = (float)(glyph->offsetX + glyph->width) / (float)(TEXTURE_ATLAS_WIDTH);
+                    topRightCorner.tex.v = (float)(glyph->offsetY) / (float)(TEXTURE_ATLAS_HEIGHT);
+                    topRightCorner.color = *baseColor;
+
+                    DYNAMIC_ARRAY_APPEND(curr_sequence->vertices, topRightCorner);
+
+                    DYNAMIC_ARRAY_INSERT_ARRAY(
+                        curr_sequence->indices,
+                        ((TEXTAPI_IndexArray){
+                            .arr = (int[]){
+                                // Left Triangle (counter clockwise)
+                                startVertexIndex, startVertexIndex + 1, startVertexIndex + 2,
+                                // Right Triangle (counter clockwise)
+                                startVertexIndex + 1, startVertexIndex + 3, startVertexIndex + 2},
+                            .len = 6,
+                            .capacity = 0,
+                        }),
+                        curr_sequence->indices.len);
+
+                    pen_x += new_glyph_pos[j].x_advance >> 6;
+                }
+
+                if (subBuffer != NULL) {
+                    hb_buffer_destroy(subBuffer);
+                }
+            }
+
+            if (tempTextWidth > textWidth) {
+                textWidth = tempTextWidth;
+            }
+
+            tempTextWidth = 0;
+            lineCount++;
+
+            hb_buffer_destroy(buff);
+
+            byte_end = byte_start;
+
+            textHeight += font->face->size->metrics.height >> 6;
+        }
+
+        string_copy_copy = string_copy;
+
+        if (string_copy == string) {
+            break;
+        }
+    }
+
     renderInfo->text_width = textWidth;
     renderInfo->text_height = textHeight;
     renderInfo->line_count = lineCount;
-
-    int64_t pen_x = 0;
-    int64_t pen_y = (lineCount - 1) * (font->face->size->metrics.height >> 6);
-    while (psLen > 0) {
-        Uint32 code = SDL_StepUTF8(&string_copy, &psLen);
-
-        if (code == '\n') {
-            pen_y -= (font->face->size->metrics.height >> 6);
-            pen_x = 0;
-            continue;
-        }
-
-        Uint32 glyphID = FT_Get_Char_Index(font->face, code);
-        TEXTAPI_Glyph* glyph = TEXTAPI_GetGlyph(font, glyphID);
-
-        if (glyph->width == 0 || glyph->height == 0) {
-            pen_x += glyph->advanceX >> 6;
-            continue;
-        }
-
-        if (glyph->textureIndex >= infoArray.len) {
-            TEXTAPI_AtlasSequence sequence;
-            sequence.atlas = font->atlasArray.arr[glyph->textureIndex].atlas;
-            sequence.imageType = TEXTAPI_SEQUENCE_IMAGE_TYPE_ALPHA_ONLY; // Add the color type later on
-            DYNAMIC_ARRAY_INIT(sequence.vertices);
-            DYNAMIC_ARRAY_INIT(sequence.indices);
-            DYNAMIC_ARRAY_APPEND(infoArray, sequence);
-        }
-
-        int startVertexIndex = infoArray.arr[glyph->textureIndex].vertices.len;
-
-        int descenderAmount = (int)(glyph->height) - glyph->bitmap_top;
-
-        TEXTAPI_Vertex bottomLeftCorner;
-        bottomLeftCorner.pos.x = pen_x + glyph->bitmap_left;
-        bottomLeftCorner.pos.y = pen_y - descenderAmount;
-        bottomLeftCorner.tex.u = (float)(glyph->offsetX) / (float)(TEXTURE_ATLAS_WIDTH);
-        bottomLeftCorner.tex.v = (float)(glyph->offsetY + glyph->height) / (float)(TEXTURE_ATLAS_HEIGHT);
-        bottomLeftCorner.color = *baseColor;
-
-        DYNAMIC_ARRAY_APPEND(infoArray.arr[glyph->textureIndex].vertices, bottomLeftCorner);
-
-        TEXTAPI_Vertex bottomRightCorner;
-        bottomRightCorner.pos.x = pen_x + glyph->width + glyph->bitmap_left;
-        bottomRightCorner.pos.y = pen_y - descenderAmount;
-        bottomRightCorner.tex.u = (float)(glyph->offsetX + glyph->width) / (float)(TEXTURE_ATLAS_WIDTH);
-        bottomRightCorner.tex.v = (float)(glyph->offsetY + glyph->height) / (float)(TEXTURE_ATLAS_HEIGHT);
-        bottomRightCorner.color = *baseColor;
-
-        DYNAMIC_ARRAY_APPEND(infoArray.arr[glyph->textureIndex].vertices, bottomRightCorner);
-
-        TEXTAPI_Vertex topLeftCorner;
-        topLeftCorner.pos.x = pen_x + glyph->bitmap_left;
-        topLeftCorner.pos.y = pen_y + glyph->height - descenderAmount;
-        topLeftCorner.tex.u = (float)(glyph->offsetX) / (float)(TEXTURE_ATLAS_WIDTH);
-        topLeftCorner.tex.v = (float)(glyph->offsetY) / (float)(TEXTURE_ATLAS_HEIGHT);
-        topLeftCorner.color = *baseColor;
-
-        DYNAMIC_ARRAY_APPEND(infoArray.arr[glyph->textureIndex].vertices, topLeftCorner);
-
-        TEXTAPI_Vertex topRightCorner;
-        topRightCorner.pos.x = pen_x + glyph->width + glyph->bitmap_left;
-        topRightCorner.pos.y = pen_y + glyph->height - descenderAmount;
-        topRightCorner.tex.u = (float)(glyph->offsetX + glyph->width) / (float)(TEXTURE_ATLAS_WIDTH);
-        topRightCorner.tex.v = (float)(glyph->offsetY) / (float)(TEXTURE_ATLAS_HEIGHT);
-        topRightCorner.color = *baseColor;
-
-        DYNAMIC_ARRAY_APPEND(infoArray.arr[glyph->textureIndex].vertices, topRightCorner);
-
-        DYNAMIC_ARRAY_INSERT_ARRAY(
-            infoArray.arr[glyph->textureIndex].indices,
-            ((TEXTAPI_IndexArray){
-                .arr = (int[]){
-                    // Left Triangle (counter clockwise)
-                    startVertexIndex, startVertexIndex + 1, startVertexIndex + 2,
-                    // Right Triangle (counter clockwise)
-                    startVertexIndex + 1, startVertexIndex + 3, startVertexIndex + 2},
-                .len = 6,
-                .capacity = 0,
-            }),
-            infoArray.arr[glyph->textureIndex].indices.len);
-
-        pen_x += glyph->advanceX >> 6;
-    }
 
     renderInfo->info = infoArray;
 
@@ -568,6 +664,7 @@ void TEXTAPI_FreeRenderInfo(TEXTAPI_RenderInfo* info) {
         DYNAMIC_ARRAY_FREE(info->info.arr[i].indices);
     }
     DYNAMIC_ARRAY_FREE(info->info);
+    SDL_free(info);
 }
 
 uint32_t TEXTAPI_MeasureText(TEXTAPI_Font* font, const char* string, uint32_t len, uint32_t* width, uint32_t* height) {
@@ -584,30 +681,101 @@ uint32_t TEXTAPI_MeasureText(TEXTAPI_Font* font, const char* string, uint32_t le
     Uint32 textHeight = 0;
     Uint32 tempTextWidth = 0;
 
+    const char* string_copy = string;
     size_t psLen = len;
-    const char* stringCopy = string;
-    while (psLen > 0) {
-        Uint32 code = SDL_StepUTF8(&stringCopy, &psLen);
-        FT_UInt glyphIndex = FT_Get_Char_Index(font->face, code);
-        FT_Load_Glyph(font->face, glyphIndex, FT_LOAD_BITMAP_METRICS_ONLY);
+    size_t psLenCopy = psLen;
 
-        if (code == '\n') {
+    size_t byte_start = 0;
+    size_t byte_end = 0;
+
+    while (true) {
+        Uint32 code = SDL_StepUTF8(&string_copy, &psLen);
+        Uint32 codeWidth = (psLenCopy - psLen);
+        psLenCopy = psLen;
+
+        if (code == '\n' || code == 0) {
             textHeight += font->face->size->metrics.height >> 6;
+
+            hb_buffer_t* buff = hb_buffer_create();
+            hb_buffer_add_utf8(buff, &string[byte_start], byte_end - byte_start, 0, -1);
+            hb_buffer_set_direction(buff, HB_DIRECTION_LTR);
+            hb_buffer_set_script(buff, HB_SCRIPT_LATIN);
+            hb_buffer_set_language(buff, hb_language_from_string("en", -1));
+
+            hb_shape(font->hb_font, buff, NULL, 0);
+
+            unsigned int glyph_count = hb_buffer_get_length(buff);
+            hb_glyph_info_t* glyph_info = hb_buffer_get_glyph_infos(buff, NULL);
+            hb_glyph_position_t* glyph_pos = hb_buffer_get_glyph_positions(buff, NULL);
+
+            for (unsigned int i = 0; i < glyph_count; i++) {
+                hb_glyph_info_t* new_glyph_info = glyph_info;
+                hb_glyph_position_t* new_glyph_pos = glyph_pos;
+                hb_buffer_t* subBuffer = NULL;
+
+                uint32_t subGlyphIndexStart = i;
+                uint32_t subGlyphIndexEnd = i + 1;
+
+                if (glyph_info[i].codepoint == 0 && font->fallbackFonts.len > 0) {
+                    uint32_t subTextStart = byte_start + glyph_info[i].cluster;
+                    uint32_t subTextEnd = len;
+
+                    uint32_t finalClusterValue = glyph_info[i].cluster;
+                    unsigned int final_i_index = glyph_count > 0 ? glyph_count - 1 : 0;
+                    for (unsigned int j = i + 1; j < glyph_count; j++) {
+                        if (glyph_info[j].cluster > finalClusterValue) {
+                            finalClusterValue = glyph_info[j].cluster;
+                            subTextEnd = byte_start + finalClusterValue;
+                            // The -1 is to account for the automatic addition to i at the end of the loop
+                            final_i_index = j - 1;
+                            break;
+                        }
+                    }
+
+                    i = final_i_index;
+
+                    subBuffer = hb_buffer_create();
+                    hb_buffer_add_utf8(subBuffer, &string[subTextStart], subTextEnd - subTextStart, 0, -1);
+                    hb_buffer_set_direction(subBuffer, HB_DIRECTION_LTR);
+                    hb_buffer_set_script(subBuffer, HB_SCRIPT_LATIN);
+                    hb_buffer_set_language(subBuffer, hb_language_from_string("en", -1));
+
+                    hb_shape(font->fallbackFonts.arr[0]->hb_font, subBuffer, NULL, 0);
+
+                    unsigned int sub_buffer_glyph_count = hb_buffer_get_length(subBuffer);
+                    new_glyph_info = hb_buffer_get_glyph_infos(subBuffer, NULL);
+                    new_glyph_pos = hb_buffer_get_glyph_positions(subBuffer, NULL);
+
+                    subGlyphIndexStart = 0;
+                    subGlyphIndexEnd = sub_buffer_glyph_count;
+                }
+
+                for (unsigned int j = subGlyphIndexStart; j < subGlyphIndexEnd; j++) {
+                    tempTextWidth += new_glyph_pos[j].x_advance >> 6;
+                }
+
+                if (subBuffer != NULL) {
+                    hb_buffer_destroy(subBuffer);
+                }
+            }
+
             if (tempTextWidth > textWidth) {
                 textWidth = tempTextWidth;
             }
+
             tempTextWidth = 0;
             lineCount++;
-        } else {
-            tempTextWidth += font->face->glyph->advance.x >> 6;
+
+            hb_buffer_destroy(buff);
+
+            byte_start = byte_end + codeWidth;
         }
-    }
 
-    // Make sure to account for maximum descender width so the text actually fits
-    textHeight += font->face->size->metrics.height >> 6;
+        byte_end += codeWidth;
 
-    if (tempTextWidth > textWidth) {
-        textWidth = tempTextWidth;
+        if (code == 0) {
+            break;
+        }
     }
 
     *width = textWidth;

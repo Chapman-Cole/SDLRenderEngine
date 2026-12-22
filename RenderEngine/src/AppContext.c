@@ -747,18 +747,6 @@ int AppContextInit(AppContext* app_context, const char* windowName, enum AppCont
         return -1;
     }
 
-    if (!TTF_Init()) {
-        SDL_Log("Failed to initialize SDL3_ttf: %s", SDL_GetError());
-        return -1;
-    }
-
-    app_context->textEngine = TTF_CreateGPUTextEngine(app_context->device);
-    if (app_context->textEngine == NULL) {
-        SDL_Log("Failed to create gpu text engine: %s", SDL_GetError());
-        return -1;
-    }
-    TTF_SetGPUTextEngineWinding(app_context->textEngine, TTF_GPU_TEXTENGINE_WINDING_COUNTER_CLOCKWISE);
-
     app_context->textContext = TEXTAPI_CreateContext(app_context->device);
     if (app_context->textContext == NULL) {
         SDL_Log("Failed to create TextAPI context for this thread.\n");
@@ -839,8 +827,6 @@ int AppContextTerminate(AppContext* app_context) {
     }
 
     TEXTAPI_DestroyContext(app_context->textContext);
-    TTF_DestroyGPUTextEngine(app_context->textEngine);
-    TTF_Quit();
 
     SDL_ReleaseWindowFromGPUDevice(app_context->device, app_context->window);
     SDL_DestroyWindow(app_context->window);

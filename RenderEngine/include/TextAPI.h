@@ -82,10 +82,11 @@ void TEXTAPI_DestroyContext(TEXTAPI_Context* context);
 // If len is 0, the function will assume path is a null terminated string
 TEXTAPI_Font* TEXTAPI_LoadFont(TEXTAPI_Context* context, const char* path, uint32_t len, float pt_size, uint32_t hdpi, uint32_t vdpi);
 
-void TEXTAPI_CloseFont(TEXTAPI_Font* font);
+bool TEXTAPI_AddFallbackFont(TEXTAPI_Font* font, const char* path, uint32_t len);
 
-// If len is 0, the function will assume string is null terminated
-TEXTAPI_PixelBuffer* TEXTAPI_DrawString(TEXTAPI_Font* font, const char* string, uint32_t len);
+void TEXTAPI_ClearFallbackFonts(TEXTAPI_Font* font);
+
+void TEXTAPI_CloseFont(TEXTAPI_Font* font);
 
 TEXTAPI_PixelBuffer* TEXTAPI_CreatePixelBuffer(Uint32 width, Uint32 height);
 

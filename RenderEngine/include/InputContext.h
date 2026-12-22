@@ -2,7 +2,6 @@
 #define INPUTCONTEXT_H
 
 #include "AppContext.h"
-#include "SDL3_ttf/SDL_ttf.h"
 #include "TextAPI.h"
 
 typedef enum TextRenderInfoImageType {

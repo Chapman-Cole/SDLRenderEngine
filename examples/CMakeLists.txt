@@ -12,8 +12,6 @@ if (ENABLE_ASAN)
     endif()
 endif()
 
-target_include_directories(main PUBLIC ${sdl_ttf_header_path})
-
 target_link_libraries(main PRIVATE RenderEngine)
 
 add_dependencies(main RenderEngine)
@@ -32,7 +30,7 @@ if (ENABLE_ASAN)
     endif()
 endif()
 
-target_include_directories(claytest PUBLIC ${sdl_ttf_header_path} ${CMAKE_SOURCE_DIR}/external/clay ${CMAKE_SOURCE_DIR}/ClayCompositor/include)
+target_include_directories(claytest PUBLIC ${CMAKE_SOURCE_DIR}/external/clay ${CMAKE_SOURCE_DIR}/ClayCompositor/include)
 
 target_link_libraries(claytest PRIVATE RenderEngine ClayCompositor)
 
@@ -51,8 +49,6 @@ if (ENABLE_ASAN)
         target_link_options(customtext PRIVATE -fsanitize=address)
     endif()
 endif()
-
-target_include_directories(customtext PUBLIC ${sdl_ttf_header_path})
 
 target_link_libraries(customtext PRIVATE RenderEngine)
 
