@@ -14,7 +14,7 @@ static char font_path[256] = "/home/cole/Fonts/Noto_Sans/static/NotoSans-Regular
 #endif
 static char fontNameNoExtension[256];
 static bool fontWasUpdated = false;
-static float file_dialog_font_size = 15.0f;
+static float file_dialog_font_size = 70.0f;
 
 static bool fallbackWasUpdated = false;
 static char fallbackNameNoExtensions[256];
@@ -53,8 +53,6 @@ static void SDLCALL file_dialog_callback(void* userdata, const char* const* file
             lastPeriodIndex = i;
         }
     }
-
-    file_dialog_font_size = 15.0f;
 
     fontWasUpdated = true;
     SDL_snprintf(fontNameNoExtension, sizeof(fontNameNoExtension) / sizeof(fontNameNoExtension[0]), "%.*s%0.1f", lastPeriodIndex - (lastSlashIndex + 1), &file[lastSlashIndex + 1], file_dialog_font_size);

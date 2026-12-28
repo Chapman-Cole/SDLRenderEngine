@@ -34,9 +34,11 @@ find_package(harfbuzz REQUIRED)
 
 find_package(plutosvg REQUIRED)
 
+find_package(plutovg REQUIRED)
+
 target_include_directories(RenderEngine PUBLIC "include/" ${CMAKE_SOURCE_DIR})
 
-target_link_libraries(RenderEngine PUBLIC SDL3::SDL3 PRIVATE m Vulkan::Vulkan utf8proc Freetype::Freetype harfbuzz::harfbuzz plutosvg::plutosvg)
+target_link_libraries(RenderEngine PUBLIC SDL3::SDL3 PRIVATE m Vulkan::Vulkan utf8proc Freetype::Freetype harfbuzz::harfbuzz plutosvg::plutosvg plutovg::plutovg)
 
 add_dependencies(RenderEngine BuiltinShaders CompiledShaders)
 

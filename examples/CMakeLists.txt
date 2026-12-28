@@ -50,6 +50,8 @@ if (ENABLE_ASAN)
     endif()
 endif()
 
-target_link_libraries(customtext PRIVATE RenderEngine)
+find_package(plutovg REQUIRED)
+
+target_link_libraries(customtext PRIVATE RenderEngine plutovg::plutovg)
 
 add_dependencies(customtext RenderEngine)

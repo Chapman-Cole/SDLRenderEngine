@@ -5,9 +5,13 @@
 #include "freetype2/ft2build.h"
 #include "harfbuzz/hb.h"
 #include "plutosvg-ft.h"
+#include "plutovg.h"
 #include "utf8helpers.h"
 #include FT_FREETYPE_H
 #include FT_MODULE_H
+#include FT_COLOR_H
+#include FT_OUTLINE_H
+#include FT_MULTIPLE_MASTERS_H
 
 #define TEXTURE_ATLAS_WIDTH 2048
 #define TEXTURE_ATLAS_HEIGHT 2048
@@ -116,17 +120,776 @@ static void TEXTAPI_DrawBitmap(TEXTAPI_PixelBuffer* pixelBuffer, FT_Bitmap* bitm
     }
 }
 
+// Expects that the surface has a width greater than or equal to the width of the pixelBuffer
+// x_offset is the offset into plutovg surface, which should be equal to the left bearing of the glyph
+static void TEXTAPI_CopyPlutoVGSurfaceToPixelBuffer(TEXTAPI_PixelBuffer* pixelBuffer, plutovg_surface_t* surface) {
+    Uint32 surface_pitch = plutovg_surface_get_stride(surface);
+    uint8_t* surface_pixels = plutovg_surface_get_data(surface);
+    const Uint32 texelWidth = 4;
+
+    // plutovg uses bgra format
+    for (Uint32 i = 0; i < pixelBuffer->height; i++) {
+        for (Uint32 j = 0; j < pixelBuffer->width; j++) {
+            pixelBuffer->pixels[(i * pixelBuffer->pitch) + (j * texelWidth) + 0] = surface_pixels[(i * surface_pitch) + (j * texelWidth) + 2];
+            pixelBuffer->pixels[(i * pixelBuffer->pitch) + (j * texelWidth) + 1] = surface_pixels[(i * surface_pitch) + (j * texelWidth) + 1];
+            pixelBuffer->pixels[(i * pixelBuffer->pitch) + (j * texelWidth) + 2] = surface_pixels[(i * surface_pitch) + (j * texelWidth) + 0];
+            pixelBuffer->pixels[(i * pixelBuffer->pitch) + (j * texelWidth) + 3] = surface_pixels[(i * surface_pitch) + (j * texelWidth) + 3];
+        }
+    }
+}
+
+typedef struct bgra_color {
+    uint8_t b;
+    uint8_t g;
+    uint8_t r;
+    uint8_t a;
+} bgra_color;
+
+typedef enum {
+    SWEEP_GRADIENT_EXTEND_PAD,
+    SWEEP_GRADIENT_EXTEND_REFLECT,
+    SWEEP_GRADIENT_EXTEND_REPEAT,
+} sweep_gradient_extend;
+
+typedef struct sweep_gradient_color_stop_t {
+    bgra_color color;
+    float offset; // should range between 0 and 1
+} sweep_gradient_color_stop_t;
+
+static inline float lerp(float start, float end, float t) {
+    return start * (1 - t) + end * t;
+}
+
+// t between 0 and 1
+static inline bgra_color bgra_color_interpolate(bgra_color start, bgra_color end, float t) {
+    return (bgra_color){
+        .b = lerp(start.b, end.b, t),
+        .g = lerp(start.g, end.g, t),
+        .r = lerp(start.r, end.r, t),
+        .a = lerp(start.a, end.a, t),
+    };
+}
+
+// angles are in degrees
+static inline void sweep_gradient(plutovg_surface_t* surface, plutovg_path_t* clipping_path, float cx, float cy, float angle_start, float angle_end, sweep_gradient_color_stop_t* stops, int num_stops, sweep_gradient_extend extend_mode) {
+    if (stops == NULL) {
+        return;
+    }
+
+    uint8_t* data = plutovg_surface_get_data(surface);
+    uint32_t width = plutovg_surface_get_width(surface);
+    uint32_t height = plutovg_surface_get_height(surface);
+    uint32_t pitch = plutovg_surface_get_stride(surface);
+
+    plutovg_canvas_t* canvas = plutovg_canvas_create(surface);
+    if (clipping_path != NULL) {
+        plutovg_canvas_add_path(canvas, clipping_path);
+        plutovg_canvas_clip(canvas);
+    }
+
+    if (num_stops == 1) {
+        // Treat a single color stop as a solid fill
+        for (uint32_t i = 0; i < height; i++) {
+            for (uint32_t j = 0; j < width; j++) {
+                *((bgra_color*)(data + (i * pitch) + (sizeof(bgra_color) * j))) = stops[0].color;
+            }
+        }
+    }
+
+    for (uint32_t i = 0; i < height; i++) {
+        for (uint32_t j = 0; j < width; j++) {
+            if (!plutovg_canvas_clip_contains(canvas, j, i)) {
+                continue;
+            }
+
+            float x = (float)(j)-cx;
+            float y = (float)(i)-cy;
+
+            float theta_rad = SDL_atan2f(y, x);
+            if (theta_rad < 0) {
+                theta_rad = (2.0 * SDL_PI_F) + theta_rad;
+            }
+            float theta_deg = theta_rad * 180.0 / SDL_PI_F;
+
+            float t = (theta_deg - angle_start) / (angle_end - angle_start);
+
+            if (t < 0.0 || t > 1.0) {
+                switch (extend_mode) {
+                case SWEEP_GRADIENT_EXTEND_PAD: {
+                    t = SDL_clamp(t, 0.0, 1.0);
+                } break;
+
+                case SWEEP_GRADIENT_EXTEND_REPEAT: {
+                    t = t - SDL_floorf(t);
+                } break;
+
+                case SWEEP_GRADIENT_EXTEND_REFLECT: {
+                    t = 2.0 * SDL_fabsf(((t - 1.0) / 2.0) - SDL_floorf((t - 1.0) / 2.0) - 0.5);
+                } break;
+                }
+            }
+
+            float startTVal = stops[num_stops - 2].offset;
+            float endTVal = stops[num_stops - 1].offset;
+
+            bgra_color startColor = stops[num_stops - 2].color;
+            bgra_color endColor = stops[num_stops - 1].color;
+
+            for (int i = 1; i < num_stops; i++) {
+                if (stops[i].offset > t) {
+                    endTVal = stops[i].offset;
+                    endColor = stops[i].color;
+
+                    startTVal = stops[i - 1].offset;
+                    startColor = stops[i - 1].color;
+                    break;
+                }
+            }
+
+            float intermediateTVal = (t - startTVal) / (endTVal - startTVal);
+
+            bgra_color curr_color = bgra_color_interpolate(startColor, endColor, intermediateTVal);
+
+            *((bgra_color*)(data + (i * pitch) + (sizeof(bgra_color) * j))) = curr_color;
+        }
+    }
+
+    plutovg_canvas_destroy(canvas);
+}
+
+typedef struct Vector {
+    float x;
+    float y;
+} Vector;
+
+typedef enum {
+    GLYPH_LINE_STRAIGHT,
+    GLYPH_LINE_QUADRATIC,
+    GLYPH_LINE_CUBIC,
+} GlyphLineType;
+
+typedef struct StraightLine {
+    Vector p0;
+    Vector p1;
+} StraightLine;
+
+typedef struct QuadraticLine {
+    Vector p0;
+    Vector p1;
+    // Control point
+    Vector c0;
+} QuadraticLine;
+
+typedef struct CubicLine {
+    Vector p0;
+    Vector p1;
+    // control points
+    Vector c0;
+    Vector c1;
+} CubicLine;
+
+typedef struct DecompositionStateData {
+    Vector pos;
+    plutovg_path_t* path;
+    float x_bearing;
+    float y_bearing;
+    FT_Affine23* transform;
+} DecompositionStateData;
+
+static inline FT_Vector affine23_mul(FT_Affine23* affine, FT_Vector vec) {
+    return (FT_Vector){
+        .x = FT_MulFix(vec.x, affine->xx) + FT_MulFix(vec.y, affine->xy) + affine->dx,
+        .y = FT_MulFix(vec.x, affine->yx) + FT_MulFix(vec.y, affine->yy) + affine->dy,
+    };
+}
+
+static int GlyphOutline_MoveTo(const FT_Vector* to, void* user) {
+    DecompositionStateData* state = (DecompositionStateData*)user;
+
+    FT_Vector transformed_to = affine23_mul(state->transform, *to);
+
+    state->pos = (Vector){
+        .x = (float)(transformed_to.x),
+        .y = (float)(transformed_to.y),
+    };
+
+    plutovg_path_move_to(
+        state->path,
+        state->pos.x - state->x_bearing,
+        state->y_bearing - state->pos.y);
+
+    return 0;
+}
+
+static int GlyphOutline_LineTo(const FT_Vector* to, void* user) {
+    DecompositionStateData* state = (DecompositionStateData*)user;
+
+    StraightLine line;
+    line.p0 = state->pos;
+
+    FT_Vector transformed_to = affine23_mul(state->transform, *to);
+
+    line.p1 = (Vector){
+        .x = (float)(transformed_to.x),
+        .y = (float)(transformed_to.y),
+    };
+
+    state->pos = line.p1;
+
+    plutovg_path_line_to(
+        state->path,
+        line.p1.x - state->x_bearing,
+        state->y_bearing - line.p1.y);
+
+    return 0;
+}
+
+static int GlyphOutline_ConicTo(const FT_Vector* control, const FT_Vector* to, void* user) {
+    DecompositionStateData* state = (DecompositionStateData*)user;
+
+    QuadraticLine quad;
+    quad.p0 = state->pos;
+
+    FT_Vector transformed_control = affine23_mul(state->transform, *control);
+    FT_Vector transformed_to = affine23_mul(state->transform, *to);
+
+    quad.c0 = (Vector){
+        .x = (float)(transformed_control.x),
+        .y = (float)(transformed_control.y),
+    };
+
+    quad.p1 = (Vector){
+        .x = (float)(transformed_to.x),
+        .y = (float)(transformed_to.y),
+    };
+
+    state->pos = quad.p1;
+
+    plutovg_path_quad_to(
+        state->path,
+        quad.c0.x - state->x_bearing,
+        state->y_bearing - quad.c0.y,
+        quad.p1.x - state->x_bearing,
+        state->y_bearing - quad.p1.y);
+
+    return 0;
+}
+
+static int GlyphOutline_CubicTo(const FT_Vector* control1, const FT_Vector* control2, const FT_Vector* to, void* user) {
+    DecompositionStateData* state = (DecompositionStateData*)user;
+
+    CubicLine cubic;
+    cubic.p0 = state->pos;
+
+    FT_Vector transformed_control1 = affine23_mul(state->transform, *control1);
+    FT_Vector transformed_control2 = affine23_mul(state->transform, *control2);
+    FT_Vector transformed_to = affine23_mul(state->transform, *to);
+
+    cubic.c0 = (Vector){
+        .x = (float)(transformed_control1.x),
+        .y = (float)(transformed_control1.y),
+    };
+
+    cubic.c1 = (Vector){
+        .x = (float)(transformed_control2.x),
+        .y = (float)(transformed_control2.y),
+    };
+
+    cubic.p1 = (Vector){
+        .x = (float)(transformed_to.x),
+        .y = (float)(transformed_to.y),
+    };
+
+    state->pos = cubic.p1;
+
+    plutovg_path_cubic_to(
+        state->path,
+        cubic.c0.x - state->x_bearing,
+        state->y_bearing - cubic.c0.y,
+        cubic.c1.x - state->x_bearing,
+        state->y_bearing - cubic.c1.y,
+        cubic.p1.x - state->x_bearing,
+        state->y_bearing - cubic.p1.y);
+
+    return 0;
+}
+
+static inline void TEXTAPI_SetGlyphOutlineClip(TEXTAPI_Font* font, plutovg_surface_t* surface_input, plutovg_canvas_t* canvas, FT_Affine23* transform, uint32_t glyphID, float x_bearing, float y_bearing) {
+    FT_Load_Glyph(font->face, glyphID, FT_LOAD_NO_SCALE);
+
+    plutovg_path_t* path = plutovg_path_create();
+    plutovg_path_move_to(path, 0, 0);
+
+    FT_Outline_Funcs outline_funcs = {
+        .move_to = GlyphOutline_MoveTo,
+        .line_to = GlyphOutline_LineTo,
+        .conic_to = GlyphOutline_ConicTo,
+        .cubic_to = GlyphOutline_CubicTo,
+        .shift = 0,
+        .delta = 0,
+    };
+
+    DecompositionStateData state;
+    state.pos = (Vector){.x = 0, .y = 0};
+    state.path = path;
+    state.x_bearing = x_bearing;
+    state.y_bearing = y_bearing;
+    state.transform = transform;
+
+    FT_Outline_Decompose(&font->face->glyph->outline, &outline_funcs, &state);
+
+    plutovg_canvas_set_fill_rule(canvas, PLUTOVG_FILL_RULE_NON_ZERO);
+    plutovg_canvas_clip_path(canvas, path);
+
+    plutovg_path_destroy(path);
+}
+
+static inline float angle_between_vectors(float x1, float y1, float x2, float y2) {
+    float dot_product = x1 * x2 + y1 * y2;
+    float v1_mag = SDL_sqrtf(x1 * x1 + y1 * y1);
+    float v2_mag = SDL_sqrtf(x2 * x2 + y2 * y2);
+    return SDL_acosf(dot_product / (v1_mag * v2_mag));
+}
+
+static inline void TEXTAPI_DrawCOLRV1_Glyph(TEXTAPI_Font* font, FT_COLR_Paint* paint, plutovg_surface_t* surface, plutovg_canvas_t* canvas, FT_Affine23* transform, float x_bearing, float y_bearing) {
+    FT_Color* palettes;
+    // For now just select palette 0 by default, but technically a font can have multiple different palettes
+    // for different colorschemes. FT_Palette_Data_Get can be used to determine the number of palettes there
+    // are, and sometimes fonts will provide names for each palette, but not always.
+    FT_Palette_Select(font->face, 0, &palettes);
+
+    if (palettes == NULL) {
+        return;
+    }
+
+    switch (paint->format) {
+    case FT_COLR_PAINTFORMAT_COLR_LAYERS: {
+        FT_OpaquePaint new_paint;
+        int counter = 0;
+        while (FT_Get_Paint_Layers(font->face, &paint->u.colr_layers.layer_iterator, &new_paint)) {
+            FT_COLR_Paint new_colr_paint;
+            FT_Get_Paint(font->face, new_paint, &new_colr_paint);
+            TEXTAPI_DrawCOLRV1_Glyph(font, &new_colr_paint, surface, canvas, transform, x_bearing, y_bearing);
+            counter++;
+        }
+    } break;
+
+    case FT_COLR_PAINTFORMAT_SOLID: {
+        float alpha = (float)(paint->u.solid.color.alpha) / (float)(1 << 14);
+
+        if (paint->u.solid.color.palette_index == 0xFFFF) {
+            // This means to use the system foreground, but for now that will just mean a color with alpha 0
+            plutovg_canvas_set_rgba(canvas, 0, 0, 0, 0);
+            plutovg_canvas_fill(canvas);
+        } else {
+            Uint32 entry_index = paint->u.solid.color.palette_index;
+
+            plutovg_canvas_set_rgba(canvas, (float)palettes[entry_index].red / 255.0f, (float)palettes[entry_index].green / 255.0f, (float)palettes[entry_index].blue / 255.0f, alpha * (float)palettes[entry_index].alpha / 255.0f);
+            plutovg_canvas_fill_rect(canvas, 0, 0, plutovg_surface_get_width(surface), plutovg_surface_get_height(surface));
+        }
+    } break;
+
+    case FT_COLR_PAINTFORMAT_LINEAR_GRADIENT: {
+        Uint32 num_stops = paint->u.linear_gradient.colorline.color_stop_iterator.num_color_stops;
+        plutovg_gradient_stop_t* stops = SDL_malloc(num_stops * sizeof(plutovg_gradient_stop_t));
+
+        FT_ColorStop color_stop;
+        Uint32 stop_index = 0;
+        while (FT_Get_Colorline_Stops(font->face, &color_stop, &paint->u.linear_gradient.colorline.color_stop_iterator)) {
+            stops[stop_index].offset = (float)(color_stop.stop_offset) / (float)(1 << 16);
+
+            float alpha = (float)(color_stop.color.alpha) / (float)(1 << 14);
+            FT_Color curr_color = palettes[color_stop.color.palette_index];
+
+            stops[stop_index].color.r = (float)(curr_color.red) / 255.0f;
+            stops[stop_index].color.g = (float)(curr_color.green) / 255.0f;
+            stops[stop_index].color.b = (float)(curr_color.blue) / 255.0f;
+            stops[stop_index].color.a = alpha * (float)(curr_color.alpha) / 255.0f;
+
+            stop_index++;
+        }
+
+        FT_Vector p0 = affine23_mul(transform, paint->u.linear_gradient.p0);
+        FT_Vector p1 = affine23_mul(transform, paint->u.linear_gradient.p1);
+        FT_Vector p2 = affine23_mul(transform, paint->u.linear_gradient.p2);
+
+        float x1 = (float)(p0.x) / (float)(1 << 16) - x_bearing;
+        float y1 = y_bearing - (float)(p0.y) / (float)(1 << 16);
+
+        float x2 = (float)(p1.x) / (float)(1 << 16) - x_bearing;
+        float y2 = y_bearing - (float)(p1.y) / (float)(1 << 16);
+
+        float x3 = (float)(p2.x) / (float)(1 << 16) - x_bearing;
+        float y3 = y_bearing - (float)(p2.y) / (float)(1 << 16);
+
+        plutovg_spread_method_t spread_method;
+        switch (paint->u.linear_gradient.colorline.extend) {
+        case FT_COLR_PAINT_EXTEND_PAD: {
+            spread_method = PLUTOVG_SPREAD_METHOD_PAD;
+        } break;
+
+        case FT_COLR_PAINT_EXTEND_REPEAT: {
+            spread_method = PLUTOVG_SPREAD_METHOD_REPEAT;
+        } break;
+
+        case FT_COLR_PAINT_EXTEND_REFLECT: {
+            spread_method = PLUTOVG_SPREAD_METHOD_REFLECT;
+        } break;
+        }
+
+        if ((x1 == x2 && y1 == y2) || (x1 == x3 && y1 == y3)) {
+            return;
+        } else if (x2 == x3 && y2 == y3) {
+            plutovg_canvas_set_linear_gradient(canvas, x1, y1, x2, y2, spread_method, stops, num_stops, NULL);
+        } else {
+            plutovg_matrix_t rotation;
+
+            float v1x = x2 - x1;
+            float v1y = y2 - y1;
+
+            float v2x = x3 - x1;
+            float v2y = y3 - y1;
+
+            float dot_product = v1x * v2x + v1y * v2y;
+            float v1_mag = SDL_sqrt(v1x * v1x + v1y * v1y);
+            float v2_mag = SDL_sqrt(v2x * v2x + v2y * v2y);
+
+            // The incorporation of PI/2 gets the proper order of colors after the rotation, but for the horizontal
+            // distance the actual value of the angle between the vectors is needed
+            float angle;
+            float horizontal_distance;
+
+            float in_between_angle = SDL_acosf(dot_product / (v1_mag * v2_mag));
+
+            if (
+                in_between_angle - SDL_PI_F > 0.001f ||
+                in_between_angle < 0.001f) {
+                // This would mean the lines p0p1 and p0p2 are roughly parallel, which the spec
+                // defines as ill-formed and should not be rendered
+                return;
+            }
+
+            if (y3 > y1) {
+                angle = -SDL_PI_F / 2.0f + in_between_angle;
+                horizontal_distance = SDL_abs(v1_mag * SDL_sinf(SDL_PI_F / 2.0f + angle));
+            } else {
+                angle = SDL_PI_F / 2.0f - in_between_angle;
+                horizontal_distance = SDL_abs(v1_mag * SDL_sinf(SDL_PI_F / 2.0f - angle));
+            }
+
+            float mid_x = (x1 + x2) / 2.0f;
+            float mid_y = (y1 + y2) / 2.0f;
+
+            // The angle that describes how much the line p1p2 is elevated above the horizontal
+            float starting_angle = angle_between_vectors(1, 0, x2 - x1, y2 - y1);
+
+            plutovg_matrix_t matrix;
+            plutovg_matrix_init_identity(&matrix);
+
+            // Don't forget to read matrix transforms from bottom up since the
+            // new transforms are applied to the right of the given matrix
+            plutovg_matrix_translate(&matrix, mid_x, mid_y);
+            plutovg_matrix_rotate(&matrix, angle - starting_angle);
+
+            plutovg_canvas_set_linear_gradient(
+                canvas,
+                -horizontal_distance / 2.0f, 0,
+                horizontal_distance / 2.0f, 0,
+                spread_method, stops, num_stops,
+                &matrix);
+        }
+
+        plutovg_canvas_paint(canvas);
+
+        SDL_free(stops);
+    } break;
+
+    case FT_COLR_PAINTFORMAT_RADIAL_GRADIENT: {
+        Uint32 num_stops = paint->u.radial_gradient.colorline.color_stop_iterator.num_color_stops;
+        plutovg_gradient_stop_t* stops = SDL_malloc(num_stops * sizeof(plutovg_gradient_stop_t));
+
+        FT_ColorStop color_stop;
+        Uint32 stop_index = 0;
+        while (FT_Get_Colorline_Stops(font->face, &color_stop, &paint->u.radial_gradient.colorline.color_stop_iterator)) {
+            stops[stop_index].offset = (float)(color_stop.stop_offset) / (float)(1 << 16);
+
+            float alpha = (float)(color_stop.color.alpha) / (float)(1 << 14);
+            FT_Color curr_color = palettes[color_stop.color.palette_index];
+
+            stops[stop_index].color.r = (float)(curr_color.red) / 255.0f;
+            stops[stop_index].color.g = (float)(curr_color.green) / 255.0f;
+            stops[stop_index].color.b = (float)(curr_color.blue) / 255.0f;
+            stops[stop_index].color.a = alpha * (float)(curr_color.alpha) / 255.0f;
+
+            stop_index++;
+        }
+
+        float cx = (float)(paint->u.radial_gradient.c0.x) / (float)(1 << 16);
+        float cy = (float)(paint->u.radial_gradient.c0.y) / (float)(1 << 16);
+        float cr = (float)(paint->u.radial_gradient.r0) / (float)(1 << 16);
+
+        float fx = (float)(paint->u.radial_gradient.c1.x) / (float)(1 << 16);
+        float fy = (float)(paint->u.radial_gradient.c1.y) / (float)(1 << 16);
+        float fr = (float)(paint->u.radial_gradient.r1) / (float)(1 << 16);
+
+        plutovg_spread_method_t spread_method;
+        switch (paint->u.radial_gradient.colorline.extend) {
+        case FT_COLR_PAINT_EXTEND_PAD: {
+            spread_method = PLUTOVG_SPREAD_METHOD_PAD;
+        } break;
+
+        case FT_COLR_PAINT_EXTEND_REPEAT: {
+            spread_method = PLUTOVG_SPREAD_METHOD_REPEAT;
+        } break;
+
+        case FT_COLR_PAINT_EXTEND_REFLECT: {
+            spread_method = PLUTOVG_SPREAD_METHOD_REFLECT;
+        } break;
+        }
+
+        plutovg_canvas_set_radial_gradient(canvas, cx, y_bearing - cy, cr, fx, y_bearing - fy, fr, spread_method, stops, num_stops, NULL);
+        plutovg_canvas_paint(canvas);
+
+        SDL_free(stops);
+    } break;
+
+    case FT_COLR_PAINTFORMAT_SWEEP_GRADIENT: {
+    } break;
+
+    case FT_COLR_PAINTFORMAT_GLYPH: {
+        plutovg_canvas_save(canvas);
+
+        TEXTAPI_SetGlyphOutlineClip(font, surface, canvas, transform, paint->u.glyph.glyphID, x_bearing, y_bearing);
+
+        FT_COLR_Paint colr_paint;
+        FT_Get_Paint(font->face, paint->u.glyph.paint, &colr_paint);
+        TEXTAPI_DrawCOLRV1_Glyph(font, &colr_paint, surface, canvas, transform, x_bearing, y_bearing);
+
+        plutovg_canvas_restore(canvas);
+    } break;
+
+    case FT_COLR_PAINTFORMAT_COLR_GLYPH: {
+    } break;
+
+    case FT_COLR_PAINTFORMAT_TRANSFORM: {
+        FT_Affine23 copy = *transform;
+        *transform = paint->u.transform.affine;
+
+        FT_COLR_Paint colr_paint;
+        FT_Get_Paint(font->face, paint->u.transform.paint, &colr_paint);
+        TEXTAPI_DrawCOLRV1_Glyph(font, &colr_paint, surface, canvas, transform, x_bearing, y_bearing);
+
+        *transform = copy;
+    } break;
+
+    case FT_COLR_PAINTFORMAT_TRANSLATE: {
+
+    } break;
+
+    case FT_COLR_PAINTFORMAT_SCALE: {
+
+    } break;
+
+    case FT_COLR_PAINTFORMAT_ROTATE: {
+
+    } break;
+
+    case FT_COLR_PAINTFORMAT_SKEW: {
+
+    } break;
+
+    case FT_COLR_PAINTFORMAT_COMPOSITE: {
+
+    } break;
+
+    case FT_COLR_PAINT_FORMAT_MAX: {
+
+    } break;
+
+    case FT_COLR_PAINTFORMAT_UNSUPPORTED: {
+        SDL_Log("Unsupported paint format.");
+    } break;
+    }
+}
+
+static void TEXTAPI_TestCOLRV1_Glyph(TEXTAPI_Font* font, FT_COLR_Paint* paint, Uint32 width, Uint32 height) {
+    switch (paint->format) {
+    case FT_COLR_PAINTFORMAT_COLR_LAYERS: {
+        SDL_Log("COLR Layers");
+        FT_OpaquePaint new_paint;
+        while (FT_Get_Paint_Layers(font->face, &paint->u.colr_layers.layer_iterator, &new_paint)) {
+            FT_COLR_Paint new_colr_paint;
+            FT_Get_Paint(font->face, new_paint, &new_colr_paint);
+            TEXTAPI_TestCOLRV1_Glyph(font, &new_colr_paint, width, height);
+        }
+    } break;
+
+    case FT_COLR_PAINTFORMAT_SOLID: {
+        SDL_Log("Solid");
+    } break;
+
+    case FT_COLR_PAINTFORMAT_LINEAR_GRADIENT: {
+        SDL_Log("Linear Gradient");
+    } break;
+
+    case FT_COLR_PAINTFORMAT_RADIAL_GRADIENT: {
+        SDL_Log("Radial Gradient");
+    } break;
+
+    case FT_COLR_PAINTFORMAT_SWEEP_GRADIENT: {
+        SDL_Log("Sweep Gradient");
+    } break;
+
+    case FT_COLR_PAINTFORMAT_GLYPH: {
+        SDL_Log("Paint Glyph");
+        FT_COLR_Paint colr_paint;
+        FT_Get_Paint(font->face, paint->u.glyph.paint, &colr_paint);
+        TEXTAPI_TestCOLRV1_Glyph(font, &colr_paint, width, height);
+    } break;
+
+    case FT_COLR_PAINTFORMAT_COLR_GLYPH: {
+        SDL_Log("COLR Glyph");
+        FT_OpaquePaint opaquePaint;
+        FT_Get_Color_Glyph_Paint(font->face, paint->u.colr_glyph.glyphID, FT_COLOR_NO_ROOT_TRANSFORM, &opaquePaint);
+        FT_COLR_Paint colr_paint;
+        FT_Get_Paint(font->face, opaquePaint, &colr_paint);
+        TEXTAPI_TestCOLRV1_Glyph(font, &colr_paint, width, height);
+    } break;
+
+    case FT_COLR_PAINTFORMAT_TRANSFORM: {
+        SDL_Log("Transform");
+        FT_COLR_Paint colr_paint;
+        FT_Get_Paint(font->face, paint->u.transform.paint, &colr_paint);
+        TEXTAPI_TestCOLRV1_Glyph(font, &colr_paint, width, height);
+    } break;
+
+    case FT_COLR_PAINTFORMAT_TRANSLATE: {
+        SDL_Log("Translate");
+        FT_COLR_Paint colr_paint;
+        FT_Get_Paint(font->face, paint->u.translate.paint, &colr_paint);
+        TEXTAPI_TestCOLRV1_Glyph(font, &colr_paint, width, height);
+    } break;
+
+    case FT_COLR_PAINTFORMAT_SCALE: {
+        SDL_Log("Scale");
+        FT_COLR_Paint colr_paint;
+        FT_Get_Paint(font->face, paint->u.scale.paint, &colr_paint);
+        TEXTAPI_TestCOLRV1_Glyph(font, &colr_paint, width, height);
+    } break;
+
+    case FT_COLR_PAINTFORMAT_ROTATE: {
+        SDL_Log("Rotate");
+        FT_COLR_Paint colr_paint;
+        FT_Get_Paint(font->face, paint->u.rotate.paint, &colr_paint);
+        TEXTAPI_TestCOLRV1_Glyph(font, &colr_paint, width, height);
+    } break;
+
+    case FT_COLR_PAINTFORMAT_SKEW: {
+        SDL_Log("Skew");
+        FT_COLR_Paint colr_paint;
+        FT_Get_Paint(font->face, paint->u.skew.paint, &colr_paint);
+        TEXTAPI_TestCOLRV1_Glyph(font, &colr_paint, width, height);
+    } break;
+
+    case FT_COLR_PAINTFORMAT_COMPOSITE: {
+        SDL_Log("Composite");
+        FT_COLR_Paint colr_paint;
+        FT_Get_Paint(font->face, paint->u.composite.backdrop_paint, &colr_paint);
+        TEXTAPI_TestCOLRV1_Glyph(font, &colr_paint, width, height);
+
+        FT_Get_Paint(font->face, paint->u.composite.source_paint, &colr_paint);
+        TEXTAPI_TestCOLRV1_Glyph(font, &colr_paint, width, height);
+    } break;
+
+    case FT_COLR_PAINT_FORMAT_MAX: {
+        SDL_Log("Max");
+    } break;
+
+    case FT_COLR_PAINTFORMAT_UNSUPPORTED: {
+        SDL_Log("Unsupported paint format.");
+    } break;
+    }
+}
+
 static inline TEXTAPI_Glyph* TEXTAPI_GetGlyph(TEXTAPI_Font* font, Uint32 glyphID) {
     TEXTAPI_Glyph* glyph = HASH_MAP_UINT32_GET_PTR(font->glyphHashmap, glyphID);
+
+    TEXTAPI_PixelBuffer pixbuf = {0};
+    TransferContextData transferData;
+
+    int bitmap_left = 0;
+    int bitmap_top = 0;
+
     if (glyph == NULL) {
-        FT_Error error = FT_Load_Glyph(font->face, glyphID, FT_LOAD_DEFAULT | FT_LOAD_COLOR);
+        FT_OpaquePaint paint = {
+            .p = NULL,
+        };
+        if (FT_Get_Color_Glyph_Paint(font->face, glyphID, FT_COLOR_INCLUDE_ROOT_TRANSFORM, &paint)) {
+            FT_Error error = FT_Load_Glyph(font->face, glyphID, FT_LOAD_DEFAULT);
 
-        error = FT_Render_Glyph(font->face->glyph, FT_RENDER_MODE_NORMAL);
+            FT_COLR_Paint root_paint_glyph;
+            if (FT_Get_Paint(font->face, paint, &root_paint_glyph)) {
+                Uint32 surface_width = font->face->glyph->metrics.width >> 6;
+                Uint32 surface_height = font->face->glyph->metrics.height >> 6;
 
-        TEXTAPI_PixelBuffer pixbuf;
-        pixbuf.width = font->face->glyph->bitmap.width;
-        pixbuf.height = font->face->glyph->bitmap.rows;
-        pixbuf.pitch = 4 * pixbuf.width;
+                if (surface_width == 0) {
+                    surface_width = FT_MulFix(font->face->bbox.xMax, font->face->size->metrics.x_scale) >> 6;
+                }
+                if (surface_height == 0) {
+                    surface_height = (float)(font->face->size->metrics.height) / (float)(1 << 6);
+                }
+
+                float x_bearing = (float)(font->face->glyph->metrics.horiBearingX) / (float)(1 << 6);
+                float y_bearing = (float)(font->face->glyph->metrics.horiBearingY) / (float)(1 << 6);
+
+                if (y_bearing == 0) {
+                    y_bearing = (float)(font->face->size->metrics.ascender) / (float)(1 << 6);
+                }
+
+                bitmap_left = (int)(x_bearing);
+                bitmap_top = (int)(y_bearing);
+
+                // Make sure the surface has enough space to account for the left bearing of the glyph
+                surface_width += bitmap_left;
+
+                plutovg_surface_t* surface = plutovg_surface_create(surface_width, surface_height);
+                plutovg_canvas_t* canvas = plutovg_canvas_create(surface);
+
+                FT_Affine23 root_transform;
+
+                // TEXTAPI_TestCOLRV1_Glyph(font, &root_paint_glyph, surface_width, surface_height);
+                TEXTAPI_DrawCOLRV1_Glyph(font, &root_paint_glyph, surface, canvas, &root_transform, x_bearing, y_bearing);
+
+                pixbuf.width = surface_width;
+                pixbuf.height = surface_height;
+                pixbuf.pitch = 4 * pixbuf.width;
+
+                transferData = GPUTransferContextAcquireStagingBuffer(&font->context->transferContext, pixbuf.pitch * pixbuf.height);
+                pixbuf.pixels = transferData.buffer;
+
+                TEXTAPI_CopyPlutoVGSurfaceToPixelBuffer(&pixbuf, surface);
+
+                plutovg_canvas_destroy(canvas);
+                plutovg_surface_destroy(surface);
+            }
+        } else {
+
+            FT_Error error = FT_Load_Glyph(font->face, glyphID, FT_LOAD_DEFAULT | FT_LOAD_COLOR);
+
+            error = FT_Render_Glyph(font->face->glyph, FT_RENDER_MODE_NORMAL);
+
+            bitmap_left = font->face->glyph->bitmap_left;
+            bitmap_top = font->face->glyph->bitmap_top;
+
+            pixbuf.width = font->face->glyph->bitmap.width;
+            pixbuf.height = font->face->glyph->bitmap.rows;
+            pixbuf.pitch = 4 * pixbuf.width;
+
+            transferData = GPUTransferContextAcquireStagingBuffer(&font->context->transferContext, pixbuf.pitch * pixbuf.height);
+            pixbuf.pixels = transferData.buffer;
+
+            TEXTAPI_DrawBitmap(&pixbuf, &font->face->glyph->bitmap, 0, 0);
+        }
 
         TEXTAPI_TextureAtlas* atlas = &(TEXTAPI_TextureAtlas){
             .atlas = NULL,
@@ -136,10 +899,6 @@ static inline TEXTAPI_Glyph* TEXTAPI_GetGlyph(TEXTAPI_Font* font, Uint32 glyphID
         };
 
         if (pixbuf.width != 0 && pixbuf.height != 0) {
-            TransferContextData transferData = GPUTransferContextAcquireStagingBuffer(&font->context->transferContext, pixbuf.pitch * pixbuf.height);
-            pixbuf.pixels = transferData.buffer;
-            TEXTAPI_DrawBitmap(&pixbuf, &font->face->glyph->bitmap, 0, 0);
-
             atlas = &font->atlasArray.arr[font->atlasArray.len - 1];
             if (atlas->x + pixbuf.width > TEXTURE_ATLAS_WIDTH) {
                 atlas->x = 0;
@@ -207,8 +966,8 @@ static inline TEXTAPI_Glyph* TEXTAPI_GetGlyph(TEXTAPI_Font* font, Uint32 glyphID
                 .height = pixbuf.height,
                 .offsetX = atlas->x,
                 .offsetY = atlas->y,
-                .bitmap_left = font->face->glyph->bitmap_left,
-                .bitmap_top = font->face->glyph->bitmap_top,
+                .bitmap_left = bitmap_left,
+                .bitmap_top = bitmap_top,
                 .glyphIndex = glyphID,
                 .advanceX = font->face->glyph->advance.x,
             }));
