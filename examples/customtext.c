@@ -15,40 +15,22 @@ GPUText fpsDisplay;
 GPUTexture* texture;
 SDL_GPUSampler* sampler;
 
-typedef struct bgra_color {
-    uint8_t b;
-    uint8_t g;
-    uint8_t r;
-    uint8_t a;
-} bgra_color;
-
-typedef enum {
-    SWEEP_GRADIENT_EXTEND_PAD,
-    SWEEP_GRADIENT_EXTEND_REFLECT,
-    SWEEP_GRADIENT_EXTEND_REPEAT,
-} sweep_gradient_extend;
-
-typedef struct sweep_gradient_color_stop_t {
-    bgra_color color;
-    float offset; // should range between 0 and 1
-} sweep_gradient_color_stop_t;
-
 static inline float lerp(float start, float end, float t) {
     return start * (1 - t) + end * t;
 }
 
 // t between 0 and 1
-static inline bgra_color bgra_color_interpolate(bgra_color start, bgra_color end, float t) {
-    return (bgra_color){
-        .b = lerp(start.b, end.b, t),
-        .g = lerp(start.g, end.g, t),
-        .r = lerp(start.r, end.r, t),
-        .a = lerp(start.a, end.a, t),
+static inline plutovg_color_t plutovg_color_t_interpolate(plutovg_color_t* start, plutovg_color_t* end, float t) {
+    return (plutovg_color_t){
+        .r = lerp(start->r, end->r, t),
+        .g = lerp(start->g, end->g, t),
+        .b = lerp(start->b, end->b, t),
+        .a = lerp(start->a, end->a, t),
     };
 }
 
 // angles are in degrees
-static inline void sweep_gradient(plutovg_surface_t* surface, float cx, float cy, float angle_start, float angle_end, sweep_gradient_color_stop_t* stops, int num_stops, sweep_gradient_extend extend_mode) {
+static inline void sweep_gradient(plutovg_surface_t* surface, plutovg_canvas_t* canvas, float cx, float cy, float angle_start, float angle_end, plutovg_gradient_stop_t* stops, int num_stops, plutovg_spread_method_t extend_mode) {
     if (stops == NULL) {
         return;
     }
@@ -62,13 +44,19 @@ static inline void sweep_gradient(plutovg_surface_t* surface, float cx, float cy
         // Treat a single color stop as a solid fill
         for (uint32_t i = 0; i < height; i++) {
             for (uint32_t j = 0; j < width; j++) {
-                *((bgra_color*)(data + (i * pitch) + (sizeof(bgra_color) * j))) = stops[0].color;
+                plutovg_canvas_set_rgba(canvas, stops[0].color.r, stops[0].color.g, stops[0].color.b, stops[0].color.a);
+                plutovg_canvas_rect(canvas, 0, 0, width, height);
+                plutovg_canvas_fill(canvas);
             }
         }
     }
 
     for (uint32_t i = 0; i < height; i++) {
         for (uint32_t j = 0; j < width; j++) {
+            if (!plutovg_canvas_clip_contains(canvas, j, i)) {
+                continue;
+            }
+
             float x = (float)(j)-cx;
             float y = (float)(height - i) - cy;
 
@@ -82,15 +70,15 @@ static inline void sweep_gradient(plutovg_surface_t* surface, float cx, float cy
 
             if (t < 0.0 || t > 1.0) {
                 switch (extend_mode) {
-                case SWEEP_GRADIENT_EXTEND_PAD: {
+                case PLUTOVG_SPREAD_METHOD_PAD: {
                     t = SDL_clamp(t, 0.0, 1.0);
                 } break;
 
-                case SWEEP_GRADIENT_EXTEND_REPEAT: {
+                case PLUTOVG_SPREAD_METHOD_REPEAT: {
                     t = t - SDL_floorf(t);
                 } break;
 
-                case SWEEP_GRADIENT_EXTEND_REFLECT: {
+                case PLUTOVG_SPREAD_METHOD_REFLECT: {
                     t = 2.0 * SDL_fabsf(((t - 1.0) / 2.0) - SDL_floorf((t - 1.0) / 2.0) - 0.5);
                 } break;
                 }
@@ -99,8 +87,8 @@ static inline void sweep_gradient(plutovg_surface_t* surface, float cx, float cy
             float startTVal = stops[num_stops - 2].offset;
             float endTVal = stops[num_stops - 1].offset;
 
-            bgra_color startColor = stops[num_stops - 2].color;
-            bgra_color endColor = stops[num_stops - 1].color;
+            plutovg_color_t startColor = stops[num_stops - 2].color;
+            plutovg_color_t endColor = stops[num_stops - 1].color;
 
             for (int i = 1; i < num_stops; i++) {
                 if (stops[i].offset > t) {
@@ -115,18 +103,13 @@ static inline void sweep_gradient(plutovg_surface_t* surface, float cx, float cy
 
             float intermediateTVal = (t - startTVal) / (endTVal - startTVal);
 
-            bgra_color curr_color = bgra_color_interpolate(startColor, endColor, intermediateTVal);
+            plutovg_color_t curr_color = plutovg_color_t_interpolate(&startColor, &endColor, intermediateTVal);
 
-            *((bgra_color*)(data + (i * pitch) + (sizeof(bgra_color) * j))) = curr_color;
+            plutovg_canvas_set_color(canvas, &curr_color);
+            plutovg_canvas_rect(canvas, j, i, 1, 1);
+            plutovg_canvas_fill(canvas);
         }
     }
-}
-
-static inline float angle_between_vectors(float x1, float y1, float x2, float y2) {
-    float dot_product = x1 * x2 + y1 * y2;
-    float v1_mag = SDL_sqrtf(x1 * x1 + y1 * y1);
-    float v2_mag = SDL_sqrtf(x2 * x2 + y2 * y2);
-    return SDL_acosf(dot_product / (v1_mag * v2_mag));
 }
 
 SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv) {
@@ -175,91 +158,14 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv) {
     plutovg_canvas_t* canvas = plutovg_canvas_create(surface);
 
     plutovg_gradient_stop_t stops[] = {
-        {.color = {.r = 1, .g = 0, .b = 0, .a = 1}, .offset = 0},
-        {.color = {.r = 1, .g = 1, .b = 0, .a = 1}, .offset = 0.5},
-        {.color = {.r = 0, .g = 0, .b = 1, .a = 1}, .offset = 1},
+        {.color = {.r = 1, .g = 1, .b = 0, .a = 1}, .offset = 0},
+        {.color = {.r = 1, .g = 0, .b = 0, .a = 1}, .offset = 1},
     };
     int num_stops = sizeof(stops) / sizeof(stops[0]);
     plutovg_spread_method_t spread_method = PLUTOVG_SPREAD_METHOD_PAD;
 
-    float x1 = 4;
-    float y1 = 117;
-
-    float x2 = 4;
-    float y2 = 16.85;
-
-    float x3 = 24.03;
-    float y3 = 117;
-
-    if ((x1 == x2 && y1 == y2) || (x1 == x3 && y1 == y3)) {
-    } else if (x2 == x3 && y2 == y3) {
-        plutovg_canvas_set_linear_gradient(canvas, x1, y1, x2, y2, spread_method, stops, num_stops, NULL);
-    } else {
-        plutovg_matrix_t rotation;
-
-        float v1x = x2 - x1;
-        float v1y = y2 - y1;
-
-        float v2x = x3 - x1;
-        float v2y = y3 - y1;
-
-        float dot_product = v1x * v2x + v1y * v2y;
-        float v1_mag = SDL_sqrt(v1x * v1x + v1y * v1y);
-        float v2_mag = SDL_sqrt(v2x * v2x + v2y * v2y);
-
-        // The incorporation of PI/2 gets the proper order of colors after the rotation, but for the horizontal
-        // distance the actual value of the angle between the vectors is needed
-        float angle;
-        float horizontal_distance;
-
-        float in_between_angle = SDL_acosf(dot_product / (v1_mag * v2_mag));
-
-        if (
-            in_between_angle - SDL_PI_F > 0.001f ||
-            in_between_angle < 0.001f) {
-            // This would mean the lines p0p1 and p0p2 are roughly parallel, which the spec
-            // defines as ill-formed and should not be rendered
-        } else {
-            if (y3 > y1) {
-                angle = -SDL_PI_F / 2.0f + in_between_angle;
-                horizontal_distance = SDL_abs(v1_mag * SDL_sinf(SDL_PI_F / 2.0f + angle));
-            } else {
-                angle = SDL_PI_F / 2.0f - in_between_angle;
-                horizontal_distance = SDL_abs(v1_mag * SDL_sinf(SDL_PI_F / 2.0f - angle));
-            }
-
-            float mid_x = (x1 + x2) / 2.0f;
-            float mid_y = (y1 + y2) / 2.0f;
-
-            // The angle that describes how much the line p1p2 is elevated above the horizontal
-            float starting_angle = angle_between_vectors(1, 0, x2 - x1, y2 - y1);
-
-            plutovg_matrix_t matrix;
-            plutovg_matrix_init_identity(&matrix);
-
-            // Don't forget to read matrix transforms from bottom up since the
-            // new transforms are applied to the right of the given matrix
-            plutovg_matrix_translate(&matrix, mid_x, mid_y);
-            plutovg_matrix_rotate(&matrix, angle + starting_angle);
-
-            plutovg_canvas_set_linear_gradient(
-                canvas,
-                -horizontal_distance / 2.0f, 0,
-                horizontal_distance / 2.0f, 0,
-                spread_method, stops, num_stops,
-                &matrix);
-        }
-    }
-
+    plutovg_canvas_set_radial_gradient(canvas, 127, 95, 195, 127, 95, 0, spread_method, stops, num_stops, NULL);
     plutovg_canvas_paint(canvas);
-
-    plutovg_canvas_set_rgba(canvas, 0, 0, 0, 1);
-    plutovg_canvas_circle(canvas, x1, y1, 8);
-    plutovg_canvas_circle(canvas, x2, y2, 8);
-    plutovg_canvas_fill(canvas);
-    plutovg_canvas_set_rgba(canvas, 1, 1, 1, 1);
-    plutovg_canvas_circle(canvas, x3, y3, 8);
-    plutovg_canvas_fill(canvas);
 
     TransferContextData new_data = GPUTransferContextAcquireStagingBuffer(&appContext.transferContext, 400 * 400 * 4);
 
@@ -292,6 +198,7 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv) {
         },
         true);
 
+    plutovg_canvas_destroy(canvas);
     plutovg_surface_destroy(surface);
 
     return SDL_APP_CONTINUE;
