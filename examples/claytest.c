@@ -108,7 +108,7 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv) {
     FontRegistrySet(&fontRegistry, "Hack-Regular12", font_path, 14.0f);
     HackRegular12 = FontRegistryGenKey(&fontRegistry, "Hack-Regular12");
 
-    InputContextCreate(&inputContext, &appContext, FontRegistryGetWithKey(&fontRegistry, HackRegular12), &(TEXTAPI_Color){1.0, 1.0, 1.0, 1.0}, &(TEXTAPI_Color){0.80, 0.80, 0.80, 1.0}, (InputContextLayout){.x = 0, .y = 0, .width = 100, .height = 100});
+    InputContextCreate(&inputContext, &appContext, FontRegistryGetWithKey(&fontRegistry, HackRegular12), &RENDER_COLOR_MAKE(1.0, 1.0, 1.0, 1.0), &RENDER_COLOR_MAKE(0.80, 0.80, 0.80, 1.0), (InputContextLayout){.x = 0, .y = 0, .width = 100, .height = 100});
     InputContextSetLayoutMode(&inputContext, INPUT_CONTEXT_LAYOUT_MODE_SCROLLABLE);
     InputContextSetTabWidth(&inputContext, 4);
 

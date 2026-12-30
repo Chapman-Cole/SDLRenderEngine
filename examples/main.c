@@ -100,13 +100,13 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv) {
     FontRegistrySet(&fontRegistry, "Hack-Regular15", font_path, 15.0f);
     FontRegistrySet(&fontRegistry, "Noto-Sans-Emoji", "/home/cole/Fonts/Noto_Color_Emoji/NotoColorEmoji-Regular.ttf", 15.0f);
 
-    InputContextCreate(&inputContext, &appContext, FontRegistryGet(&fontRegistry, "Hack-Regular15"), &(TEXTAPI_Color){1.0, 1.0, 1.0, 1.0f}, &(TEXTAPI_Color){1.0, 1.0, 1.0, 1.0f}, (InputContextLayout){.x = 0, .y = 0, .width = 1000, .height = 1000});
+    InputContextCreate(&inputContext, &appContext, FontRegistryGet(&fontRegistry, "Hack-Regular15"), &RENDER_COLOR_MAKE(1.0, 1.0, 1.0, 1.0f), &RENDER_COLOR_MAKE(1.0, 1.0, 1.0, 1.0f), (InputContextLayout){.x = 0, .y = 0, .width = 1000, .height = 1000});
     InputContextSetLayoutMode(&inputContext, INPUT_CONTEXT_LAYOUT_MODE_SCROLLABLE);
 
     testFont = TEXTAPI_LoadFont(appContext.textContext, font_path, 0, 15.0f, 96 * appContext.displayScale, 96 * appContext.displayScale);
 
-    GPUTextCreate(&fpsText, &appContext, testFont, "FPS:", 0, &(TEXTAPI_Color){1.0, 1.0, 1.0, 1.0});
-    GPUTextCreate(&fontNameText, &appContext, testFont, "Font: Hack-Regular15", 0, &(TEXTAPI_Color){1.0, 1.0, 1.0, 1.0});
+    GPUTextCreate(&fpsText, &appContext, testFont, "FPS:", 0, &RENDER_COLOR_MAKE(1.0, 1.0, 1.0, 1.0));
+    GPUTextCreate(&fontNameText, &appContext, testFont, "Font: Hack-Regular15", 0, &RENDER_COLOR_MAKE(1.0, 1.0, 1.0, 1.0));
 
     fontMutex = SDL_CreateMutex();
 

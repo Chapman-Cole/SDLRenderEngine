@@ -44,7 +44,7 @@ static inline int generateGPUBuffers(GPUText* renderText, AppContext* appContext
     return 0;
 }
 
-int GPUTextCreate(GPUText* renderText, AppContext* appContext, TEXTAPI_Font* font, const char* text, uint32_t length, TEXTAPI_Color* color) {
+int GPUTextCreate(GPUText* renderText, AppContext* appContext, TEXTAPI_Font* font, const char* text, uint32_t length, RenderColor* color) {
     renderText->appContext = appContext;
     renderText->font = font;
 

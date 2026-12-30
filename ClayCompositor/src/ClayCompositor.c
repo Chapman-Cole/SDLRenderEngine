@@ -2,7 +2,7 @@
 #include "DrawFunctions.h"
 #include "TextAPI.h"
 
-static inline GPUText ClayCompositorGetTextObject(ClayCompositor* clayCompositor, const char* text, uint32_t textLen, uint16_t fontID, float color[4]) {
+static inline GPUText ClayCompositorGetTextObject(ClayCompositor* clayCompositor, const char* text, uint32_t textLen, uint16_t fontID, RenderColor* color) {
     for (int i = 0; i < clayCompositor->textObjectCache.len; i++) {
         if (
             clayCompositor->textObjectCache.arr[i].textLen == textLen &&
@@ -14,7 +14,7 @@ static inline GPUText ClayCompositorGetTextObject(ClayCompositor* clayCompositor
                 GPUTextUpdateFont(&clayCompositor->textObjectCache.arr[i].text, font);
             }
 
-            clayCompositor->textObjectCache.arr[i].text.color = (TEXTAPI_Color){color[0], color[1], color[2], color[3]};
+            clayCompositor->textObjectCache.arr[i].text.color = *color;
 
             return clayCompositor->textObjectCache.arr[i].text;
         }
@@ -22,7 +22,7 @@ static inline GPUText ClayCompositorGetTextObject(ClayCompositor* clayCompositor
 
     TEXTAPI_Font* font = FontRegistryGetWithKey(clayCompositor->fontRegistry, fontID);
     GPUText gpuText;
-    GPUTextCreate(&gpuText, clayCompositor->appContext, font, text, textLen, &(TEXTAPI_Color){color[0], color[1], color[2], color[3]});
+    GPUTextCreate(&gpuText, clayCompositor->appContext, font, text, textLen, color);
 
     GPUTextInfo textInfo = {
         .text = gpuText,
@@ -58,12 +58,11 @@ void ClayCompositorRenderCommands(ClayCompositor* clayCompositor, RenderContext*
                     bounding_box.width,
                     bounding_box.height,
                 },
-                (float[4]){
+                &RENDER_COLOR_MAKE(
                     config->backgroundColor.r / 255.0f,
                     config->backgroundColor.g / 255.0f,
                     config->backgroundColor.b / 255.0f,
-                    config->backgroundColor.a / 255.0f,
-                },
+                    config->backgroundColor.a / 255.0f),
                 (float[4]){
                     config->cornerRadius.topLeft,
                     config->cornerRadius.topRight,
@@ -74,8 +73,8 @@ void ClayCompositorRenderCommands(ClayCompositor* clayCompositor, RenderContext*
 
         case CLAY_RENDER_COMMAND_TYPE_TEXT: {
             Clay_TextRenderData* config = &command->renderData.text;
-            float textColor[4] = {config->textColor.r / 255.0f, config->textColor.g / 255.0f, config->textColor.b / 255.0f, config->textColor.a / 255.0f};
-            GPUText gpuText = ClayCompositorGetTextObject(clayCompositor, config->stringContents.chars, config->stringContents.length, config->fontId, textColor);
+            RenderColor textColor = RENDER_COLOR_MAKE(config->textColor.r / 255.0f, config->textColor.g / 255.0f, config->textColor.b / 255.0f, config->textColor.a / 255.0f);
+            GPUText gpuText = ClayCompositorGetTextObject(clayCompositor, config->stringContents.chars, config->stringContents.length, config->fontId, &textColor);
             // Must flush appContext's transfer context so that the text data makes it to the gpu in time
             APP_CONTEXT_FLUSH_TRANSFER_CONTEXT(*renderContext->appContext, NULL);
             DrawText(renderContext, &gpuText, (float[2]){bounding_box.x, bounding_box.y});

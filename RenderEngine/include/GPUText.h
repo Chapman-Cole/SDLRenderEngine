@@ -21,7 +21,7 @@ typedef struct GPUText {
     char* string;
     int string_len;
     int lineCount;
-    TEXTAPI_Color color;
+    RenderColor color;
     int width;
     int height;
     int x;
@@ -37,7 +37,7 @@ typedef struct GPUText {
 // be able to re-generate the text.
 // length can be 0 for null terminated strings
 // the color can be changed at any point after this by simply setting the color field of the struct to the desired value
-int GPUTextCreate(GPUText* renderText, AppContext* appContext, TEXTAPI_Font* font, const char* text, uint32_t length, TEXTAPI_Color* color);
+int GPUTextCreate(GPUText* renderText, AppContext* appContext, TEXTAPI_Font* font, const char* text, uint32_t length, RenderColor* color);
 
 int GPUTextDestroy(GPUText* renderText);
 

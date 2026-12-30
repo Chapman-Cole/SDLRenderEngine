@@ -28,13 +28,20 @@
 #include "shaders/builtin/headers/texturequad_vertex_dxil.h"
 #endif
 
+// #####################################################
+// # The default pipelines assume pre-multiplied alpha #
+// #####################################################
+
+// The default blend state will be source-over compositing:
+// https://www.w3.org/TR/compositing-1/#porterduffcompositingoperators_srcover
+// Assumes pre-multiplied alpha representation of rgba
 static SDL_GPUColorTargetBlendState DefaultBlendState = {
     .enable_blend = true,
     .color_blend_op = SDL_GPU_BLENDOP_ADD,
     .alpha_blend_op = SDL_GPU_BLENDOP_ADD,
-    .src_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA,
+    .src_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE,
     .dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA,
-    .src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA,
+    .src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE,
     .dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA,
     .enable_color_write_mask = 0,
 };

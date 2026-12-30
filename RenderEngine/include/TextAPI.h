@@ -2,6 +2,7 @@
 #define TEXTAPI_H
 
 #include "GPUTexture.h"
+#include "RenderColor.h"
 #include "SDL3/SDL.h"
 #include "stdint.h"
 
@@ -17,13 +18,6 @@ typedef struct TEXTAPI_PixelBuffer {
     uint32_t pitch;
 } TEXTAPI_PixelBuffer;
 
-typedef struct TEXTAPI_Color {
-    float r;
-    float g;
-    float b;
-    float a;
-} TEXTAPI_Color;
-
 typedef struct TEXTAPI_Vertex {
     struct {
         float x;
@@ -33,7 +27,7 @@ typedef struct TEXTAPI_Vertex {
         float u;
         float v;
     } tex;
-    TEXTAPI_Color color;
+    RenderColor color;
 } TEXTAPI_Vertex;
 
 typedef struct TEXTAPI_IndexArray {
@@ -93,7 +87,7 @@ TEXTAPI_PixelBuffer* TEXTAPI_CreatePixelBuffer(Uint32 width, Uint32 height);
 void TEXTAPI_DestroyPixelBuffer(TEXTAPI_PixelBuffer* pixbuf);
 
 // If len is 0, the function will assume string is null terminated
-TEXTAPI_RenderInfo* TEXTAPI_GenRenderInfoFromString(TEXTAPI_Font* font, TEXTAPI_Color* baseColor, const char* string, uint32_t len);
+TEXTAPI_RenderInfo* TEXTAPI_GenRenderInfoFromString(TEXTAPI_Font* font, RenderColor* baseColor, const char* string, uint32_t len);
 
 void TEXTAPI_FreeRenderInfo(TEXTAPI_RenderInfo* infoArray);
 

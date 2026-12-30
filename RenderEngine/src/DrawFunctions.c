@@ -118,7 +118,7 @@ typedef struct TextureQuadVertexUniform {
 
 #define set_float4(arr, x, y, z, w) (arr[0] = x; arr[1] = y; arr[2] = z; arr[3] = w;)
 
-void DrawRectangle(RenderContext* renderContext, float position[2], float size[2], float color[4]) {
+void DrawRectangle(RenderContext* renderContext, float position[2], float size[2], RenderColor* color) {
     SDL_BindGPUGraphicsPipeline(
         renderContext->renderPass,
         renderContext->appContext->builtinPipelines[BUILTIN_PIPELINE_RECTANGLE]);
@@ -133,7 +133,7 @@ void DrawRectangle(RenderContext* renderContext, float position[2], float size[2
     SDL_PushGPUVertexUniformData(renderContext->cmdbuf, 0, &vertexUniform, sizeof(vertexUniform));
 
     RectangleFragmentUniform fragmentUniform = (RectangleFragmentUniform){
-        .color = (float4){color[0], color[1], color[2], color[3]},
+        .color = (float4){color->r, color->g, color->b, color->a},
         .position = (float2){position[0], position[1]},
         .size = (float2){size[0], size[1]},
         .cornerRadii = (float4){0.0f, 0.0f, 0.0f, 0.0f},
@@ -144,7 +144,7 @@ void DrawRectangle(RenderContext* renderContext, float position[2], float size[2
     SDL_DrawGPUPrimitives(renderContext->renderPass, 6, 1, 0, 0);
 }
 
-void DrawRectangleRounded(RenderContext* renderContext, float position[2], float size[2], float color[4], float cornerRadii[4]) {
+void DrawRectangleRounded(RenderContext* renderContext, float position[2], float size[2], RenderColor* color, float cornerRadii[4]) {
     SDL_BindGPUGraphicsPipeline(
         renderContext->renderPass,
         renderContext->appContext->builtinPipelines[BUILTIN_PIPELINE_RECTANGLE]);
@@ -159,7 +159,7 @@ void DrawRectangleRounded(RenderContext* renderContext, float position[2], float
     SDL_PushGPUVertexUniformData(renderContext->cmdbuf, 0, &vertexUniform, sizeof(vertexUniform));
 
     RectangleFragmentUniform fragmentUniform = (RectangleFragmentUniform){
-        .color = (float4){color[0], color[1], color[2], color[3]},
+        .color = (float4){color->r, color->g, color->b, color->a},
         .position = (float2){position[0], position[1]},
         .size = (float2){size[0], size[1]},
         .cornerRadii = (float4){cornerRadii[0], cornerRadii[1], cornerRadii[2], cornerRadii[3]},
@@ -170,7 +170,7 @@ void DrawRectangleRounded(RenderContext* renderContext, float position[2], float
     SDL_DrawGPUPrimitives(renderContext->renderPass, 6, 1, 0, 0);
 }
 
-void DrawCircle(RenderContext* renderContext, float center[2], float radius, float color[4]) {
+void DrawCircle(RenderContext* renderContext, float center[2], float radius, RenderColor* color) {
     SDL_BindGPUGraphicsPipeline(
         renderContext->renderPass,
         renderContext->appContext->builtinPipelines[BUILTIN_PIPELINE_CIRCLE]);
@@ -186,7 +186,7 @@ void DrawCircle(RenderContext* renderContext, float center[2], float radius, flo
     SDL_PushGPUVertexUniformData(renderContext->cmdbuf, 0, &vertexUniform, sizeof(vertexUniform));
 
     CircleFragmentUniform fragmentUniform = (CircleFragmentUniform){
-        .color = (float4){color[0], color[1], color[2], color[3]},
+        .color = (float4){color->r, color->g, color->b, color->a},
         .center = (float2){center[0], center[1]},
         .radius = radius,
         .aspectRatio = renderContext->aspectRatio,
@@ -259,7 +259,7 @@ void DrawText(RenderContext* renderContext, GPUText* text, float position[2]) {
     }
 }
 
-void DrawTextHighlight(RenderContext* renderContext, float position[2], float size[2], float color[4], float cornerRadius, uint32_t flags) {
+void DrawTextHighlight(RenderContext* renderContext, float position[2], float size[2], RenderColor* color, float cornerRadius, uint32_t flags) {
     SDL_BindGPUGraphicsPipeline(
         renderContext->renderPass,
         renderContext->appContext->builtinPipelines[BUILTIN_PIPELINE_TEXT_HIGHLIGHT]);
@@ -273,7 +273,7 @@ void DrawTextHighlight(RenderContext* renderContext, float position[2], float si
     SDL_PushGPUVertexUniformData(renderContext->cmdbuf, 0, &vertexUniform, sizeof(vertexUniform));
 
     TextHighlightFragmentUniform fragmentUniform = (TextHighlightFragmentUniform){
-        .color = (float4){color[0], color[1], color[2], color[3]},
+        .color = (float4){color->r, color->g, color->b, color->a},
         .position = (float2){position[0], position[1]},
         .size = (float2){size[0], size[1]},
         .cornerRadius = cornerRadius,
@@ -448,7 +448,7 @@ void DrawInputContext(RenderContext* renderContext, InputContext* inputContext) 
                     highlightOffsetY - inputContext->scrollVerticalOffset,
                 },
                 (float[2]){lineWidth, inputContext->line_spacing},
-                (float*)(&inputContext->highlightColor),
+                &inputContext->highlightColor,
                 (float[4]){inputContext->highlightRadius, inputContext->highlightRadius, inputContext->highlightRadius, inputContext->highlightRadius});
         }
     } else {
@@ -637,7 +637,7 @@ void DrawInputContext(RenderContext* renderContext, InputContext* inputContext) 
                     highlightOffsetY - inputContext->scrollVerticalOffset,
                 },
                 (float[2]){lineWidth, inputContext->line_spacing},
-                (float*)(&inputContext->highlightColor),
+                &inputContext->highlightColor,
                 inputContext->highlightRadius,
                 highlightFlags);
 

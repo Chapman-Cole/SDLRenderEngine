@@ -2,18 +2,19 @@
 #define DRAWFUNCTIONS_H
 
 #include "GPUText.h"
-#include "RenderContext.h"
 #include "GPUTexture.h"
+#include "RenderColor.h"
+#include "RenderContext.h"
 
 // Position refers to the top left corner of the rectangle. Both the position and size
 // parameters should be in pixels.
-void DrawRectangle(RenderContext* renderContext, float position[2], float size[2], float color[4]);
+void DrawRectangle(RenderContext* renderContext, float position[2], float size[2], RenderColor* color);
 
 // Position refers to the top left corner of the rectangle. Both the position and size
 // parameters should be in pixels. The cornerRadii should also be in pixels.
-void DrawRectangleRounded(RenderContext* renderContext, float position[2], float size[2], float color[4], float cornerRadii[4]);
+void DrawRectangleRounded(RenderContext* renderContext, float position[2], float size[2], RenderColor* color, float cornerRadii[4]);
 
-void DrawCircle(RenderContext* renderContext, float center[2], float radius, float color[4]);
+void DrawCircle(RenderContext* renderContext, float center[2], float radius, RenderColor* color);
 
 void DrawText(RenderContext* renderContext, GPUText* text, float position[2]);
 
@@ -27,7 +28,7 @@ void DrawInputContext(RenderContext* renderContext, InputContext* inputContext);
 #define HIGHLIGHT_TOP_RIGHT_NO_BEZEL (1 << 5)
 #define HIGHLIGHT_BOTTOM_LEFT_NO_BEZEL (1 << 6)
 #define HIGHLIGHT_BOTTOM_RIGHT_NO_BEZEL (1 << 7)
-void DrawTextHighlight(RenderContext* renderContext, float position[2], float size[2], float color[4], float cornerRadius, uint32_t flags);
+void DrawTextHighlight(RenderContext* renderContext, float position[2], float size[2], RenderColor* color, float cornerRadius, uint32_t flags);
 
 void DrawTextureQuad(RenderContext* renderContext, float position[2], float size[2], GPUTexture* texture, SDL_GPUSampler* sampler);
 

@@ -403,7 +403,7 @@ static inline StringSliceArray get_line_text_wrap_slice_array(InputContext* inpu
     return sliceArray;
 }
 
-int InputContextCreate(InputContext* inputContext, AppContext* appContext, TEXTAPI_Font* font, TEXTAPI_Color* textColor, TEXTAPI_Color* cursorColor, InputContextLayout layout) {
+int InputContextCreate(InputContext* inputContext, AppContext* appContext, TEXTAPI_Font* font, RenderColor* textColor, RenderColor* cursorColor, InputContextLayout layout) {
     inputContext->cursorHeight = TEXTAPI_GetFontHeight(font);
     inputContext->cursorX = 0;
     inputContext->cursorY = 0;
@@ -412,7 +412,7 @@ int InputContextCreate(InputContext* inputContext, AppContext* appContext, TEXTA
 
     inputContext->cursorColor = *cursorColor;
 
-    inputContext->highlightColor = (TEXTAPI_Color)CHAR_HEX_TO_FLOAT_RGBA("90D5FF66");
+    inputContext->highlightColor = RENDER_COLOR_MAKE_HEX("90D5FF66");
     inputContext->mouseLeftDown = false;
 
     inputContext->inputContextHasFocus = false;

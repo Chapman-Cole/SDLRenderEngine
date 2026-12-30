@@ -10,7 +10,7 @@ typedef enum TextRenderInfoImageType {
 } TextRenderInfoImageType;
 
 typedef struct TextColorSelection {
-    float color[4];
+    RenderColor color;
     int start;
     int end;
 } TextColorSelection;
@@ -111,9 +111,9 @@ typedef struct InputContext {
     int cursorHeight;
     int line_spacing;
     uint32_t flags;
-    TEXTAPI_Color textColor;
-    TEXTAPI_Color cursorColor;
-    TEXTAPI_Color highlightColor;
+    RenderColor textColor;
+    RenderColor cursorColor;
+    RenderColor highlightColor;
     InputContextLayoutMode layoutMode;
     int tabWidth;
     int maxLineWidth;
@@ -143,7 +143,7 @@ typedef struct InputContext {
 // The text color can be changed at any point after this by simply setting the textColor field of the struct
 // to the desired value. The same goes for the cursorColor.
 // defaults to INPUT_CONTEXT_LAYOUT_MODE_UNBOUNDED, but that can easily be updated with its corresponding function
-int InputContextCreate(InputContext* inputContext, AppContext* appContext, TEXTAPI_Font* font, TEXTAPI_Color* textColor, TEXTAPI_Color* cursorColor, InputContextLayout layout);
+int InputContextCreate(InputContext* inputContext, AppContext* appContext, TEXTAPI_Font* font, RenderColor* textColor, RenderColor* cursorColor, InputContextLayout layout);
 
 // Must be called inside a while (SDL_PollEvent(&event)) event loop. It should not be put inside
 // an if statement checking for text input events because it will handle that itself.
@@ -178,11 +178,11 @@ static inline void InputContextSetFont(InputContext* inputContext, TEXTAPI_Font*
     }
 }
 
-static inline void InputContextSetTextColor(InputContext* inputContext, TEXTAPI_Color color) {
+static inline void InputContextSetTextColor(InputContext* inputContext, RenderColor color) {
     inputContext->textColor = color;
 }
 
-static inline void InputContextSetTextCursorColor(InputContext* inputContext, TEXTAPI_Color color) {
+static inline void InputContextSetTextCursorColor(InputContext* inputContext, RenderColor color) {
     inputContext->cursorColor = color;
 }
 
@@ -203,7 +203,7 @@ static inline void InputContextSetTabWidth(InputContext* inputContext, int tabWi
     inputContext->tabWidth = tabWidth;
 }
 
-static inline void InputContextSetHighlightColor(InputContext* inputContext, TEXTAPI_Color color) {
+static inline void InputContextSetHighlightColor(InputContext* inputContext, RenderColor color) {
     inputContext->highlightColor = color;
 }
 

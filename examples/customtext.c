@@ -125,10 +125,10 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv) {
 
     font = TEXTAPI_LoadFont(appContext.textContext, "/home/cole/Fonts/Google_Sans_Code/static/GoogleSansCode-Regular.ttf", 0, 24.0f, 96 * appContext.displayScale, 96 * appContext.displayScale);
 
-    GPUTextCreate(&textObj1, &appContext, font, "This is a test to see how well this works", 0, &(TEXTAPI_Color){1.0f, 1.0f, 1.0f, 1.0f});
+    GPUTextCreate(&textObj1, &appContext, font, "This is a test to see how well this works", 0, &RENDER_COLOR_MAKE(1.0f, 1.0f, 1.0f, 1.0f));
     TEXTAPI_MeasureText(textObj1.font, textObj1.string, textObj1.string_len, &textObj1.width, &textObj1.height);
 
-    GPUTextCreate(&fpsDisplay, &appContext, font, "FPS", 0, &(TEXTAPI_Color){1.0f, 1.0f, 1.0f, 1.0f});
+    GPUTextCreate(&fpsDisplay, &appContext, font, "FPS", 0, &RENDER_COLOR_MAKE(1.0f, 1.0f, 1.0f, 1.0f));
 
     texture = GPUTexture_create(
         appContext.device,
@@ -158,13 +158,13 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv) {
     plutovg_canvas_t* canvas = plutovg_canvas_create(surface);
 
     plutovg_gradient_stop_t stops[] = {
-        {.color = {.r = 1, .g = 1, .b = 0, .a = 1}, .offset = 0},
-        {.color = {.r = 1, .g = 0, .b = 0, .a = 1}, .offset = 1},
+        {.color = {.r = 1, .g = 1, .b = 0, .a = 0.5}, .offset = 0},
+        {.color = {.r = 1, .g = 0, .b = 0, .a = 0}, .offset = 1},
     };
     int num_stops = sizeof(stops) / sizeof(stops[0]);
     plutovg_spread_method_t spread_method = PLUTOVG_SPREAD_METHOD_PAD;
 
-    plutovg_canvas_set_radial_gradient(canvas, 127, 95, 195, 127, 95, 0, spread_method, stops, num_stops, NULL);
+    plutovg_canvas_set_radial_gradient(canvas, 200, 200, 200, 200, 200, 0, spread_method, stops, num_stops, NULL);
     plutovg_canvas_paint(canvas);
 
     TransferContextData new_data = GPUTransferContextAcquireStagingBuffer(&appContext.transferContext, 400 * 400 * 4);
@@ -236,9 +236,12 @@ SDL_AppResult SDL_AppIterate(void* appstate) {
             100,
             100,
         });
-    DrawRectangle(&renderContext, (float[2]){250, 250}, (float[2]){textObj1.width, textObj1.height}, (float[4]){0.0f, 1.0f, 0.0f, 0.7f});
+    DrawRectangle(&renderContext, (float[2]){250, 250}, (float[2]){textObj1.width, textObj1.height}, &RENDER_COLOR_MAKE(0.0f, 1.0f, 0.0f, 0.7f));
 
     DrawTextureQuad(&renderContext, (float[2]){400, 400}, (float[2]){400, 400}, texture, sampler);
+
+    DrawRectangle(&renderContext, (float[2]){700, 700}, (float[2]){200, 200}, &RENDER_COLOR_MAKE(1, 0, 0, 0.5));
+    DrawRectangle(&renderContext, (float[2]){800, 800}, (float[2]){200, 200}, &RENDER_COLOR_MAKE(0, 0, 1, 0.5));
 
     RenderContextEnd(&renderContext);
     return SDL_APP_CONTINUE;

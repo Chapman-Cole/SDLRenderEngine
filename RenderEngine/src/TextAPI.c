@@ -102,14 +102,18 @@ static void TEXTAPI_DrawBitmap(TEXTAPI_PixelBuffer* pixelBuffer, FT_Bitmap* bitm
         for (Uint32 i = y; i < endRow; i++) {
             for (Uint32 j = x; j < endWidth; j++) {
                 // Color channels will defualt to white
-                pixelBuffer->pixels[(i * pixelBuffer->pitch) + (j * texelWidth) + 0] = 255;
-                pixelBuffer->pixels[(i * pixelBuffer->pitch) + (j * texelWidth) + 1] = 255;
-                pixelBuffer->pixels[(i * pixelBuffer->pitch) + (j * texelWidth) + 2] = 255;
-                pixelBuffer->pixels[(i * pixelBuffer->pitch) + (j * texelWidth) + 3] = bitmap->buffer[((i - y) * bitmap->pitch) + ((j - x) * bitmapTexelWidth)];
+                uint8_t alpha = bitmap->buffer[((i - y) * bitmap->pitch) + ((j - x) * bitmapTexelWidth)];
+                float alpha_multiplier = (float)(alpha) / 255.0f;
+
+                pixelBuffer->pixels[(i * pixelBuffer->pitch) + (j * texelWidth) + 0] = (uint8_t)(255.0f * alpha_multiplier);
+                pixelBuffer->pixels[(i * pixelBuffer->pitch) + (j * texelWidth) + 1] = (uint8_t)(255.0f * alpha_multiplier);
+                pixelBuffer->pixels[(i * pixelBuffer->pitch) + (j * texelWidth) + 2] = (uint8_t)(255.0f * alpha_multiplier);
+                pixelBuffer->pixels[(i * pixelBuffer->pitch) + (j * texelWidth) + 3] = alpha;
             }
         }
     } break;
 
+    // Freetype already stores bgra glyphs with pre-multiplied alpha
     case FT_PIXEL_MODE_BGRA: {
         const Uint32 bitmapTexelWidth = 4 * sizeof(uint8_t);
         for (Uint32 i = y; i < endRow; i++) {
@@ -240,11 +244,6 @@ static inline void sweep_gradient(plutovg_surface_t* surface, plutovg_canvas_t* 
     }
 }
 
-typedef struct Vector {
-    float x;
-    float y;
-} Vector;
-
 typedef enum {
     GLYPH_LINE_STRAIGHT,
     GLYPH_LINE_QUADRATIC,
@@ -252,27 +251,27 @@ typedef enum {
 } GlyphLineType;
 
 typedef struct StraightLine {
-    Vector p0;
-    Vector p1;
+    Vector2 p0;
+    Vector2 p1;
 } StraightLine;
 
 typedef struct QuadraticLine {
-    Vector p0;
-    Vector p1;
+    Vector2 p0;
+    Vector2 p1;
     // Control point
-    Vector c0;
+    Vector2 c0;
 } QuadraticLine;
 
 typedef struct CubicLine {
-    Vector p0;
-    Vector p1;
+    Vector2 p0;
+    Vector2 p1;
     // control points
-    Vector c0;
-    Vector c1;
+    Vector2 c0;
+    Vector2 c1;
 } CubicLine;
 
 typedef struct DecompositionStateData {
-    Vector pos;
+    Vector2 pos;
     plutovg_path_t* path;
     float x_bearing;
     float y_bearing;
@@ -298,7 +297,7 @@ static int GlyphOutline_MoveTo(const FT_Vector* to, void* user) {
 
     FT_Vector transformed_to = affine23_mul(state->transform, new_to);
 
-    state->pos = (Vector){
+    state->pos = (Vector2){
         .x = (float)(transformed_to.x) / (float)(1 << 16),
         .y = (float)(transformed_to.y) / (float)(1 << 16),
     };
@@ -326,7 +325,7 @@ static int GlyphOutline_LineTo(const FT_Vector* to, void* user) {
 
     FT_Vector transformed_to = affine23_mul(state->transform, new_to);
 
-    line.p1 = (Vector){
+    line.p1 = (Vector2){
         .x = (float)(transformed_to.x) / (float)(1 << 16),
         .y = (float)(transformed_to.y) / (float)(1 << 16),
     };
@@ -362,12 +361,12 @@ static int GlyphOutline_ConicTo(const FT_Vector* control, const FT_Vector* to, v
     FT_Vector transformed_control = affine23_mul(state->transform, new_control);
     FT_Vector transformed_to = affine23_mul(state->transform, new_to);
 
-    quad.c0 = (Vector){
+    quad.c0 = (Vector2){
         .x = (float)(transformed_control.x) / (float)(1 << 16),
         .y = (float)(transformed_control.y) / (float)(1 << 16),
     };
 
-    quad.p1 = (Vector){
+    quad.p1 = (Vector2){
         .x = (float)(transformed_to.x) / (float)(1 << 16),
         .y = (float)(transformed_to.y) / (float)(1 << 16),
     };
@@ -411,17 +410,17 @@ static int GlyphOutline_CubicTo(const FT_Vector* control1, const FT_Vector* cont
     FT_Vector transformed_control2 = affine23_mul(state->transform, new_control2);
     FT_Vector transformed_to = affine23_mul(state->transform, new_to);
 
-    cubic.c0 = (Vector){
+    cubic.c0 = (Vector2){
         .x = (float)(transformed_control1.x) / (float)(1 << 16),
         .y = (float)(transformed_control1.y) / (float)(1 << 16),
     };
 
-    cubic.c1 = (Vector){
+    cubic.c1 = (Vector2){
         .x = (float)(transformed_control2.x) / (float)(1 << 16),
         .y = (float)(transformed_control2.y) / (float)(1 << 16),
     };
 
-    cubic.p1 = (Vector){
+    cubic.p1 = (Vector2){
         .x = (float)(transformed_to.x) / (float)(1 << 16),
         .y = (float)(transformed_to.y) / (float)(1 << 16),
     };
@@ -456,7 +455,7 @@ static inline void TEXTAPI_SetGlyphOutlineClip(TEXTAPI_Font* font, plutovg_surfa
     };
 
     DecompositionStateData state;
-    state.pos = (Vector){.x = 0, .y = 0};
+    state.pos = (Vector2){.x = 0, .y = 0};
     state.path = path;
     state.x_bearing = x_bearing;
     state.y_bearing = y_bearing;
@@ -613,9 +612,35 @@ static inline void TEXTAPI_DrawCOLRV1_Glyph(TEXTAPI_Font* font, FT_COLR_Paint* p
         // plutovg requires color stops to be sorted in ascending order
         SDL_qsort(stops, num_stops, sizeof(stops[0]), compare_color_stops);
 
-        FT_Vector fixed_p0 = affine23_mul(transform, paint->u.linear_gradient.p0);
-        FT_Vector fixed_p1 = affine23_mul(transform, paint->u.linear_gradient.p1);
-        FT_Vector fixed_p2 = affine23_mul(transform, paint->u.linear_gradient.p2);
+        // In order for shears and non-uniform scales to work properly with gradients
+        // the transform must be applied directly to the rendering of the gradient by plutovg
+        // instead of simply adjusting the points defining the gradient
+        plutovg_matrix_t canvas_transform;
+
+        // This translates the y-up coordinate system to the y-down coordinate system used by plutovg
+        plutovg_matrix_t y_down_transform = {
+            .a = 1.0f,
+            .b = 0.0f,
+            .c = 0.0f,
+            .d = -1.0f,
+            .e = -x_bearing,
+            .f = y_bearing,
+        };
+
+        plutovg_matrix_t root_transform = {
+            .a = (float)(transform->xx) / (float)(1 << 16),
+            .b = (float)(transform->yx) / (float)(1 << 16),
+            .c = (float)(transform->xy) / (float)(1 << 16),
+            .d = (float)(transform->yy) / (float)(1 << 16),
+            .e = (float)(transform->dx) / (float)(1 << 16),
+            .f = (float)(transform->dy) / (float)(1 << 16),
+        };
+
+        plutovg_matrix_multiply(&canvas_transform, &root_transform, &y_down_transform);
+
+        FT_Vector fixed_p0 = paint->u.linear_gradient.p0;
+        FT_Vector fixed_p1 = paint->u.linear_gradient.p1;
+        FT_Vector fixed_p2 = paint->u.linear_gradient.p2;
 
         Vector2 p0 = {.x = (float)(fixed_p0.x) / (float)(1 << 16), .y = (float)(fixed_p0.y) / (float)(1 << 16)};
         Vector2 p1 = {.x = (float)(fixed_p1.x) / (float)(1 << 16), .y = (float)(fixed_p1.y) / (float)(1 << 16)};
@@ -650,11 +675,11 @@ static inline void TEXTAPI_DrawCOLRV1_Glyph(TEXTAPI_Font* font, FT_COLR_Paint* p
         Vector2 p0_prime = vector2_add(p0, vector2_scale(w, offset_min));
         Vector2 p3_prime = vector2_add(p0, vector2_scale(w, offset_max));
 
-        float x0 = p0_prime.x - x_bearing;
-        float y0 = y_bearing - p0_prime.y;
+        float x0 = p0_prime.x;
+        float y0 = p0_prime.y;
 
-        float x3 = p3_prime.x - x_bearing;
-        float y3 = y_bearing - p3_prime.y;
+        float x3 = p3_prime.x;
+        float y3 = p3_prime.y;
 
         plutovg_spread_method_t spread_method;
         switch (paint->u.linear_gradient.colorline.extend) {
@@ -671,7 +696,7 @@ static inline void TEXTAPI_DrawCOLRV1_Glyph(TEXTAPI_Font* font, FT_COLR_Paint* p
         } break;
         }
 
-        plutovg_canvas_set_linear_gradient(canvas, x0, y0, x3, y3, spread_method, stops, num_stops, NULL);
+        plutovg_canvas_set_linear_gradient(canvas, x0, y0, x3, y3, spread_method, stops, num_stops, &canvas_transform);
         plutovg_canvas_paint(canvas);
 
         SDL_free(stops);
@@ -716,37 +741,44 @@ static inline void TEXTAPI_DrawCOLRV1_Glyph(TEXTAPI_Font* font, FT_COLR_Paint* p
         // plutovg requires color stops to be sorted in ascending order
         SDL_qsort(stops, num_stops, sizeof(stops[0]), compare_color_stops);
 
-        // NOTE: The basic normalization above for the colorstop offsets does not exactly
-        // match the colrv1 spec for all cases. I'm a bit confused about how exactly you go
-        // about deriving the new offsets and circles in some of the cases That being said,
-        // it should hopefully be good enough for most basic cases. The exact spec can be found here:
-        // https://learn.microsoft.com/en-us/typography/opentype/spec/colr#radial-gradients
+        // In order for shears and non-uniform scales to work properly with gradients
+        // the transform must be applied directly to the rendering of the gradient by plutovg
+        // instead of simply adjusting the points defining the gradient
+        plutovg_matrix_t canvas_transform;
+
+        // This translates the y-up coordinate system to the y-down coordinate system used by plutovg
+        plutovg_matrix_t y_down_transform = {
+            .a = 1.0f,
+            .b = 0.0f,
+            .c = 0.0f,
+            .d = -1.0f,
+            .e = -x_bearing,
+            .f = y_bearing,
+        };
+
+        plutovg_matrix_t root_transform = {
+            .a = (float)(transform->xx) / (float)(1 << 16),
+            .b = (float)(transform->yx) / (float)(1 << 16),
+            .c = (float)(transform->xy) / (float)(1 << 16),
+            .d = (float)(transform->yy) / (float)(1 << 16),
+            .e = (float)(transform->dx) / (float)(1 << 16),
+            .f = (float)(transform->dy) / (float)(1 << 16),
+        };
+
+        plutovg_matrix_multiply(&canvas_transform, &root_transform, &y_down_transform);
 
         // colrv1 treats c1 as the center
-        FT_Vector fixed_center = affine23_mul(transform, paint->u.radial_gradient.c1);
+        FT_Vector fixed_center = paint->u.radial_gradient.c1;
         // colrv1 treats c0 as the focal point
-        FT_Vector fixed_focal = affine23_mul(transform, paint->u.radial_gradient.c0);
+        FT_Vector fixed_focal = paint->u.radial_gradient.c0;
 
-        FT_Vector y_unit_vector = {.x = 0, .y = 1 << 16};
-        FT_Vector fixed_y_basis = {
-            .x = FT_MulFix(y_unit_vector.x, transform->xx) + FT_MulFix(y_unit_vector.y, transform->xy),
-            .y = FT_MulFix(y_unit_vector.x, transform->yx) + FT_MulFix(y_unit_vector.y, transform->yy),
-        };
+        float cx = (float)(fixed_center.x) / (float)(1 << 16);
+        float cy = (float)(fixed_center.y) / (float)(1 << 16);
+        float cr = (float)(paint->u.radial_gradient.r1) / (float)(1 << 16);
 
-        Vector2 y_basis = {
-            .x = (float)(fixed_y_basis.x) / (float)(1 << 16),
-            .y = (float)(fixed_y_basis.y) / (float)(1 << 16),
-        };
-
-        float radius_scale = SDL_sqrtf(y_basis.x * y_basis.x + y_basis.y * y_basis.y);
-
-        float cx = (float)(fixed_center.x) / (float)(1 << 16) - x_bearing;
-        float cy = y_bearing - (float)(fixed_center.y) / (float)(1 << 16);
-        float cr = (float)(paint->u.radial_gradient.r1) / (float)(1 << 16) * radius_scale;
-
-        float fx = (float)(fixed_focal.x) / (float)(1 << 16) - x_bearing;
-        float fy = y_bearing - (float)(fixed_focal.y) / (float)(1 << 16);
-        float fr = (float)(paint->u.radial_gradient.r0) / (float)(1 << 16) * radius_scale;
+        float fx = (float)(fixed_focal.x) / (float)(1 << 16);
+        float fy = (float)(fixed_focal.y) / (float)(1 << 16);
+        float fr = (float)(paint->u.radial_gradient.r0) / (float)(1 << 16);
 
         plutovg_spread_method_t spread_method;
         switch (paint->u.radial_gradient.colorline.extend) {
@@ -763,7 +795,7 @@ static inline void TEXTAPI_DrawCOLRV1_Glyph(TEXTAPI_Font* font, FT_COLR_Paint* p
         } break;
         }
 
-        plutovg_canvas_set_radial_gradient(canvas, cx, cy, cr, fx, fy, fr, spread_method, stops, num_stops, NULL);
+        plutovg_canvas_set_radial_gradient(canvas, cx, cy, cr, fx, fy, fr, spread_method, stops, num_stops, &canvas_transform);
         plutovg_canvas_paint(canvas);
 
         SDL_free(stops);
@@ -808,7 +840,33 @@ static inline void TEXTAPI_DrawCOLRV1_Glyph(TEXTAPI_Font* font, FT_COLR_Paint* p
         // plutovg requires color stops to be sorted in ascending order
         SDL_qsort(stops, num_stops, sizeof(stops[0]), compare_color_stops);
 
-        FT_Vector fixed_center = affine23_mul(transform, paint->u.sweep_gradient.center);
+        // In order for shears and non-uniform scales to work properly with gradients
+        // the transform must be applied directly to the rendering of the gradient by plutovg
+        // instead of simply adjusting the points defining the gradient
+        plutovg_matrix_t canvas_transform;
+
+        // This translates the y-up coordinate system to the y-down coordinate system used by plutovg
+        plutovg_matrix_t y_down_transform = {
+            .a = 1.0f,
+            .b = 0.0f,
+            .c = 0.0f,
+            .d = -1.0f,
+            .e = -x_bearing,
+            .f = y_bearing,
+        };
+
+        plutovg_matrix_t root_transform = {
+            .a = (float)(transform->xx) / (float)(1 << 16),
+            .b = (float)(transform->yx) / (float)(1 << 16),
+            .c = (float)(transform->xy) / (float)(1 << 16),
+            .d = (float)(transform->yy) / (float)(1 << 16),
+            .e = (float)(transform->dx) / (float)(1 << 16),
+            .f = (float)(transform->dy) / (float)(1 << 16),
+        };
+
+        plutovg_matrix_multiply(&canvas_transform, &root_transform, &y_down_transform);
+
+        FT_Vector fixed_center = paint->u.sweep_gradient.center;
 
         Vector2 center = {
             .x = (float)(fixed_center.x) / (float)(1 << 16),
@@ -833,7 +891,12 @@ static inline void TEXTAPI_DrawCOLRV1_Glyph(TEXTAPI_Font* font, FT_COLR_Paint* p
         } break;
         }
 
+        plutovg_canvas_save(canvas);
+        plutovg_canvas_set_matrix(canvas, &canvas_transform);
+
         sweep_gradient(surface, canvas, center.x, center.y, start_angle, end_angle, stops, num_stops, spread_method);
+
+        plutovg_canvas_restore(canvas);
 
         SDL_free(stops);
     } break;
@@ -1148,82 +1211,82 @@ static inline void TEXTAPI_DrawCOLRV1_Glyph(TEXTAPI_Font* font, FT_COLR_Paint* p
 
         case FT_COLR_COMPOSITE_PLUS: {
             // Currently unsupported by plutovg
-            SDL_Log("TEXTAPI: COLRV1 Unsupported blend mode");
+            SDL_Log("TEXTAPI: COLRV1 Unsupported blend mode: FT_COLR_COMPOSITE_PLUS");
         } break;
 
         case FT_COLR_COMPOSITE_SCREEN: {
             // Currently unsupported by plutovg
-            SDL_Log("TEXTAPI: COLRV1 Unsupported blend mode");
+            SDL_Log("TEXTAPI: COLRV1 Unsupported blend mode: FT_COLR_COMPOSITE_SCREEN");
         } break;
 
         case FT_COLR_COMPOSITE_OVERLAY: {
             // Currently unsupported by plutovg
-            SDL_Log("TEXTAPI: COLRV1 Unsupported blend mode");
+            SDL_Log("TEXTAPI: COLRV1 Unsupported blend mode: FT_COLR_COMPOSITE_OVERLAY");
         } break;
 
         case FT_COLR_COMPOSITE_DARKEN: {
             // Currently unsupported by plutovg
-            SDL_Log("TEXTAPI: COLRV1 Unsupported blend mode");
+            SDL_Log("TEXTAPI: COLRV1 Unsupported blend mode: FT_COLR_COMPOSITE_DARKEN");
         } break;
 
         case FT_COLR_COMPOSITE_LIGHTEN: {
             // Currently unsupported by plutovg
-            SDL_Log("TEXTAPI: COLRV1 Unsupported blend mode");
+            SDL_Log("TEXTAPI: COLRV1 Unsupported blend mode: FT_COLR_COMPOSITE_LIGHTEN");
         } break;
 
         case FT_COLR_COMPOSITE_COLOR_DODGE: {
             // Currently unsupported by plutovg
-            SDL_Log("TEXTAPI: COLRV1 Unsupported blend mode");
+            SDL_Log("TEXTAPI: COLRV1 Unsupported blend mode: FT_COLR_COMPOSITE_COLOR_DODGE");
         } break;
 
         case FT_COLR_COMPOSITE_COLOR_BURN: {
             // Currently unsupported by plutovg
-            SDL_Log("TEXTAPI: COLRV1 Unsupported blend mode");
+            SDL_Log("TEXTAPI: COLRV1 Unsupported blend mode: FT_COLR_COMPOSITE_COLOR_BURN");
         } break;
 
         case FT_COLR_COMPOSITE_HARD_LIGHT: {
             // Currently unsupported by plutovg
-            SDL_Log("TEXTAPI: COLRV1 Unsupported blend mode");
+            SDL_Log("TEXTAPI: COLRV1 Unsupported blend mode: FT_COLR_COMPOSITE_HARD_LIGHT");
         } break;
 
         case FT_COLR_COMPOSITE_SOFT_LIGHT: {
             // Currently unsupported by plutovg
-            SDL_Log("TEXTAPI: COLRV1 Unsupported blend mode");
+            SDL_Log("TEXTAPI: COLRV1 Unsupported blend mode: FT_COLR_COMPOSITE_SOFT_LIGHT");
         } break;
 
         case FT_COLR_COMPOSITE_DIFFERENCE: {
             // Currently unsupported by plutovg
-            SDL_Log("TEXTAPI: COLRV1 Unsupported blend mode");
+            SDL_Log("TEXTAPI: COLRV1 Unsupported blend mode: FT_COLR_COMPOSITE_DIFFERENCE");
         } break;
 
         case FT_COLR_COMPOSITE_EXCLUSION: {
             // Currently unsupported by plutovg
-            SDL_Log("TEXTAPI: COLRV1 Unsupported blend mode");
+            SDL_Log("TEXTAPI: COLRV1 Unsupported blend mode: FT_COLR_COMPOSITE_EXCLUSION");
         } break;
 
         case FT_COLR_COMPOSITE_MULTIPLY: {
             // Currently unsupported by plutovg
-            SDL_Log("TEXTAPI: COLRV1 Unsupported blend mode");
+            SDL_Log("TEXTAPI: COLRV1 Unsupported blend mode: FT_COLR_COMPOSITE_MULTIPLY");
         } break;
 
         case FT_COLR_COMPOSITE_HSL_HUE: {
             // Currently unsupported by plutovg
-            SDL_Log("TEXTAPI: COLRV1 Unsupported blend mode");
+            SDL_Log("TEXTAPI: COLRV1 Unsupported blend mode: FT_COLR_COMPOSITE_HSL_HUE");
         } break;
 
         case FT_COLR_COMPOSITE_HSL_SATURATION: {
             // Currently unsupported by plutovg
-            SDL_Log("TEXTAPI: COLRV1 Unsupported blend mode");
+            SDL_Log("TEXTAPI: COLRV1 Unsupported blend mode: FT_COLR_COMPOSITE_HSL_SATURATION");
         } break;
 
         case FT_COLR_COMPOSITE_HSL_COLOR: {
             // Currently unsupported by plutovg
-            SDL_Log("TEXTAPI: COLRV1 Unsupported blend mode");
+            SDL_Log("TEXTAPI: COLRV1 Unsupported blend mode: FT_COLR_COMPOSITE_HSL_COLOR");
         } break;
 
         case FT_COLR_COMPOSITE_HSL_LUMINOSITY: {
             // Currently unsupported by plutovg
-            SDL_Log("TEXTAPI: COLRV1 Unsupported blend mode");
+            SDL_Log("TEXTAPI: COLRV1 Unsupported blend mode: FT_COLR_COMPOSITE_HSL_LUMINOSITY");
         } break;
 
         default: {
@@ -1653,7 +1716,7 @@ void TEXTAPI_DestroyPixelBuffer(TEXTAPI_PixelBuffer* pixbuf) {
     SDL_free(pixbuf);
 }
 
-TEXTAPI_RenderInfo* TEXTAPI_GenRenderInfoFromString(TEXTAPI_Font* font, TEXTAPI_Color* baseColor, const char* string, uint32_t len) {
+TEXTAPI_RenderInfo* TEXTAPI_GenRenderInfoFromString(TEXTAPI_Font* font, RenderColor* baseColor, const char* string, uint32_t len) {
     if (len == 0) {
         len = SDL_strlen(string);
     }
