@@ -8,8 +8,8 @@ struct VertexStageInput {
 };
 
 struct VertexToFragment {
-    float2 fragTex;
-    float4 fragColor;
+    float2 fragTex : TEXCOORD0;
+    float4 fragColor : COLOR0;
     float4 sv_position : SV_Position;
 };
 

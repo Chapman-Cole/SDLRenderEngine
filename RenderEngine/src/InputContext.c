@@ -528,8 +528,13 @@ static inline void InputContextCalculateBufferPosFromMousePos(InputContext* inpu
     float mouseX, mouseY;
     SDL_GetMouseState(&mouseX, &mouseY);
 
-    int mousePixelX = (int)(inputContext->app_context->displayScale * mouseX);
-    int mousePixelY = (int)(inputContext->app_context->displayScale * mouseY);
+    #if defined(__linux__)
+    mouseX *= inputContext->app_context->displayScale;
+    mouseY *= inputContext->app_context->displayScale;
+    #endif
+
+    int mousePixelX = (int)(mouseX);
+    int mousePixelY = (int)(mouseY);
 
     int translatedX = mousePixelX - inputContext->layout.x + inputContext->scrollHorizontalOffset;
     int translatedY = mousePixelY - inputContext->layout.y + inputContext->scrollVerticalOffset;
@@ -1129,8 +1134,13 @@ int InputContextProcessEvent(InputContext* inputContext, SDL_Event* event) {
         if (event->button.button == SDL_BUTTON_LEFT) {
             inputContext->mouseLeftDown = true;
 
+            #ifdef _WIN32
+            int mousePixelX = (int)(event->button.x);
+            int mousePixelY = (int)(event->button.y);
+            #elif defined(__linux__)
             int mousePixelX = (int)(inputContext->app_context->displayScale * event->button.x);
             int mousePixelY = (int)(inputContext->app_context->displayScale * event->button.y);
+            #endif
 
             if (
                 mousePixelX < inputContext->layout.x ||
@@ -1158,8 +1168,13 @@ int InputContextProcessEvent(InputContext* inputContext, SDL_Event* event) {
     } break;
 
     case SDL_EVENT_MOUSE_MOTION: {
-        float mouseX = inputContext->app_context->displayScale * event->motion.x;
-        float mouseY = inputContext->app_context->displayScale * event->motion.y;
+        float mouseX = event->motion.x;
+        float mouseY = event->motion.y;
+
+        #if defined(__linux__)
+        mouseX *= inputContext->app_context->displayScale;
+        mouseY *= inputContext->app_context->displayScale;
+        #endif
 
         if (
             mouseX - inputContext->layout.x > 0 &&

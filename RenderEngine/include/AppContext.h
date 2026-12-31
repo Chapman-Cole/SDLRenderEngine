@@ -14,7 +14,7 @@ enum AppContextDeviceDriver {
     APP_CONTEXT_DEVICE_DRIVER_ENUM_END,
 };
 
-static const char const* AppContextSupportedDeviceDriversList[APP_CONTEXT_DEVICE_DRIVER_ENUM_END] = {
+static const char* AppContextSupportedDeviceDriversList[APP_CONTEXT_DEVICE_DRIVER_ENUM_END] = {
     [APP_CONTEXT_DEVICE_DRIVER_VULKAN] = "vulkan",
     [APP_CONTEXT_DEVICE_DRIVER_DIRECT3D12] = "direct3d12",
     [APP_CONTEXT_DEVICE_DRIVER_AGNOSTIC] = NULL,
@@ -95,8 +95,13 @@ static inline void AppContextUpdate(AppContext* app_context) {
 
     SDL_GetMouseState(&app_context->mouseLogicalX, &app_context->mouseLogicalY);
 
+    #ifdef _WIN32
+    app_context->mousePixelX = app_context->mouseLogicalX;
+    app_context->mousePixelY = app_context->mouseLogicalY;
+    #elif defined(__linux__)
     app_context->mousePixelX = app_context->mouseLogicalX * app_context->displayScale;
     app_context->mousePixelY = app_context->mouseLogicalY * app_context->displayScale;
+    #endif
 }
 
 static inline void AppContextProcessEvent(AppContext* app_context, SDL_Event* event) {

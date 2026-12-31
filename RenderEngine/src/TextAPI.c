@@ -2,8 +2,8 @@
 #include "GPUTexture.h"
 #include "GPUTransferContext.h"
 #include "HashMap.h"
-#include "freetype2/ft2build.h"
-#include "harfbuzz/hb.h"
+#include "ft2build.h"
+#include "hb.h"
 #include "plutosvg-ft.h"
 #include "plutovg.h"
 #include "utf8helpers.h"
@@ -244,38 +244,17 @@ static inline void sweep_gradient(plutovg_surface_t* surface, plutovg_canvas_t* 
     }
 }
 
-typedef enum {
-    GLYPH_LINE_STRAIGHT,
-    GLYPH_LINE_QUADRATIC,
-    GLYPH_LINE_CUBIC,
-} GlyphLineType;
-
-typedef struct StraightLine {
-    Vector2 p0;
-    Vector2 p1;
-} StraightLine;
-
-typedef struct QuadraticLine {
-    Vector2 p0;
-    Vector2 p1;
-    // Control point
-    Vector2 c0;
-} QuadraticLine;
-
-typedef struct CubicLine {
-    Vector2 p0;
-    Vector2 p1;
-    // control points
-    Vector2 c0;
-    Vector2 c1;
-} CubicLine;
-
-typedef struct DecompositionStateData {
-    Vector2 pos;
-    plutovg_path_t* path;
+typedef struct COLRDrawMetaData {
+    plutovg_matrix_t transform;
+    plutovg_surface_t* surface;
+    plutovg_canvas_t* canvas;
+    FT_Color* palettes;
     float x_bearing;
     float y_bearing;
-    FT_Affine23* transform;
+} COLRDrawMetaData;
+
+typedef struct DecompositionStateData {
+    plutovg_path_t* path;
 } DecompositionStateData;
 
 static inline FT_Vector affine23_mul(FT_Affine23* affine, FT_Vector vec) {
@@ -288,24 +267,18 @@ static inline FT_Vector affine23_mul(FT_Affine23* affine, FT_Vector vec) {
 static int GlyphOutline_MoveTo(const FT_Vector* to, void* user) {
     DecompositionStateData* state = (DecompositionStateData*)user;
 
-    // Have to convert the unscaled outline data from a standard integer to
-    // a 16.16 fixed format
-    FT_Vector new_to = {
-        .x = to->x * (1 << 16),
-        .y = to->y * (1 << 16),
-    };
+    // Unscaled glyph outlines are already in font units expressed as integers,
+    // meaning there is no need for scaling like in the 16.16 format
 
-    FT_Vector transformed_to = affine23_mul(state->transform, new_to);
-
-    state->pos = (Vector2){
-        .x = (float)(transformed_to.x) / (float)(1 << 16),
-        .y = (float)(transformed_to.y) / (float)(1 << 16),
+    Vector2 transformed_to = {
+        .x = (float)(to->x),
+        .y = (float)(to->y),
     };
 
     plutovg_path_move_to(
         state->path,
-        state->pos.x - state->x_bearing,
-        state->y_bearing - state->pos.y);
+        transformed_to.x,
+        transformed_to.y);
 
     return 0;
 }
@@ -313,29 +286,18 @@ static int GlyphOutline_MoveTo(const FT_Vector* to, void* user) {
 static int GlyphOutline_LineTo(const FT_Vector* to, void* user) {
     DecompositionStateData* state = (DecompositionStateData*)user;
 
-    StraightLine line;
-    line.p0 = state->pos;
+    // Unscaled glyph outlines are already in font units expressed as integers,
+    // meaning there is no need for scaling like in the 16.16 format
 
-    // Have to convert the unscaled outline data from a standard integer to
-    // a 16.16 fixed format
-    FT_Vector new_to = {
-        .x = to->x * (1 << 16),
-        .y = to->y * (1 << 16),
+    FT_Vector transformed_to = {
+        .x = (float)(to->x),
+        .y = (float)(to->y),
     };
-
-    FT_Vector transformed_to = affine23_mul(state->transform, new_to);
-
-    line.p1 = (Vector2){
-        .x = (float)(transformed_to.x) / (float)(1 << 16),
-        .y = (float)(transformed_to.y) / (float)(1 << 16),
-    };
-
-    state->pos = line.p1;
 
     plutovg_path_line_to(
         state->path,
-        line.p1.x - state->x_bearing,
-        state->y_bearing - line.p1.y);
+        transformed_to.x,
+        transformed_to.y);
 
     return 0;
 }
@@ -343,42 +305,25 @@ static int GlyphOutline_LineTo(const FT_Vector* to, void* user) {
 static int GlyphOutline_ConicTo(const FT_Vector* control, const FT_Vector* to, void* user) {
     DecompositionStateData* state = (DecompositionStateData*)user;
 
-    QuadraticLine quad;
-    quad.p0 = state->pos;
+    // Unscaled glyph outlines are already in font units expressed as integers,
+    // meaning there is no need for scaling like in the 16.16 format
 
-    // Have to convert the unscaled outline data from a standard integer to
-    // a 16.16 fixed format
-    FT_Vector new_control = {
-        .x = control->x * (1 << 16),
-        .y = control->y * (1 << 16),
+    Vector2 transformed_control = {
+        .x = (float)(control->x),
+        .y = (float)(control->y),
     };
 
-    FT_Vector new_to = {
-        .x = to->x * (1 << 16),
-        .y = to->y * (1 << 16),
+    Vector2 transformed_to = {
+        .x = (float)(to->x),
+        .y = (float)(to->y),
     };
-
-    FT_Vector transformed_control = affine23_mul(state->transform, new_control);
-    FT_Vector transformed_to = affine23_mul(state->transform, new_to);
-
-    quad.c0 = (Vector2){
-        .x = (float)(transformed_control.x) / (float)(1 << 16),
-        .y = (float)(transformed_control.y) / (float)(1 << 16),
-    };
-
-    quad.p1 = (Vector2){
-        .x = (float)(transformed_to.x) / (float)(1 << 16),
-        .y = (float)(transformed_to.y) / (float)(1 << 16),
-    };
-
-    state->pos = quad.p1;
 
     plutovg_path_quad_to(
         state->path,
-        quad.c0.x - state->x_bearing,
-        state->y_bearing - quad.c0.y,
-        quad.p1.x - state->x_bearing,
-        state->y_bearing - quad.p1.y);
+        transformed_control.x,
+        transformed_control.y,
+        transformed_to.x,
+        transformed_to.y);
 
     return 0;
 }
@@ -386,60 +331,34 @@ static int GlyphOutline_ConicTo(const FT_Vector* control, const FT_Vector* to, v
 static int GlyphOutline_CubicTo(const FT_Vector* control1, const FT_Vector* control2, const FT_Vector* to, void* user) {
     DecompositionStateData* state = (DecompositionStateData*)user;
 
-    CubicLine cubic;
-    cubic.p0 = state->pos;
-
-    // Have to convert the unscaled outline data from a standard integer to
-    // a 16.16 fixed format
-    FT_Vector new_control1 = {
-        .x = control1->x * (1 << 16),
-        .y = control1->y * (1 << 16),
+    Vector2 transformed_control1 = {
+        .x = (float)(control1->x),
+        .y = (float)(control1->y),
     };
 
-    FT_Vector new_control2 = {
-        .x = control2->x * (1 << 16),
-        .y = control2->y * (1 << 16),
+    Vector2 transformed_control2 = {
+        .x = (float)(control2->x),
+        .y = (float)(control2->y),
     };
 
-    FT_Vector new_to = {
-        .x = to->x * (1 << 16),
-        .y = to->y * (1 << 16),
+    Vector2 transformed_to = {
+        .x = (float)(to->x),
+        .y = (float)(to->y),
     };
-
-    FT_Vector transformed_control1 = affine23_mul(state->transform, new_control1);
-    FT_Vector transformed_control2 = affine23_mul(state->transform, new_control2);
-    FT_Vector transformed_to = affine23_mul(state->transform, new_to);
-
-    cubic.c0 = (Vector2){
-        .x = (float)(transformed_control1.x) / (float)(1 << 16),
-        .y = (float)(transformed_control1.y) / (float)(1 << 16),
-    };
-
-    cubic.c1 = (Vector2){
-        .x = (float)(transformed_control2.x) / (float)(1 << 16),
-        .y = (float)(transformed_control2.y) / (float)(1 << 16),
-    };
-
-    cubic.p1 = (Vector2){
-        .x = (float)(transformed_to.x) / (float)(1 << 16),
-        .y = (float)(transformed_to.y) / (float)(1 << 16),
-    };
-
-    state->pos = cubic.p1;
 
     plutovg_path_cubic_to(
         state->path,
-        cubic.c0.x - state->x_bearing,
-        state->y_bearing - cubic.c0.y,
-        cubic.c1.x - state->x_bearing,
-        state->y_bearing - cubic.c1.y,
-        cubic.p1.x - state->x_bearing,
-        state->y_bearing - cubic.p1.y);
+        transformed_control1.x,
+        transformed_control1.y,
+        transformed_control2.x,
+        transformed_control2.y,
+        transformed_to.x,
+        transformed_to.y);
 
     return 0;
 }
 
-static inline void TEXTAPI_SetGlyphOutlineClip(TEXTAPI_Font* font, plutovg_surface_t* surface_input, plutovg_canvas_t* canvas, FT_Affine23* transform, uint32_t glyphID, float x_bearing, float y_bearing) {
+static inline void TEXTAPI_SetGlyphOutlineClip(TEXTAPI_Font* font, COLRDrawMetaData* metadata, uint32_t glyphID) {
     FT_Load_Glyph(font->face, glyphID, FT_LOAD_NO_SCALE);
 
     plutovg_path_t* path = plutovg_path_create();
@@ -455,16 +374,12 @@ static inline void TEXTAPI_SetGlyphOutlineClip(TEXTAPI_Font* font, plutovg_surfa
     };
 
     DecompositionStateData state;
-    state.pos = (Vector2){.x = 0, .y = 0};
     state.path = path;
-    state.x_bearing = x_bearing;
-    state.y_bearing = y_bearing;
-    state.transform = transform;
 
     FT_Outline_Decompose(&font->face->glyph->outline, &outline_funcs, &state);
 
-    plutovg_canvas_set_fill_rule(canvas, PLUTOVG_FILL_RULE_NON_ZERO);
-    plutovg_canvas_clip_path(canvas, path);
+    plutovg_canvas_set_fill_rule(metadata->canvas, PLUTOVG_FILL_RULE_NON_ZERO);
+    plutovg_canvas_clip_path(metadata->canvas, path);
 
     plutovg_path_destroy(path);
 }
@@ -535,16 +450,21 @@ static inline void affine23_left_multiply(FT_Affine23* left, FT_Affine23* right,
     };
 }
 
-static inline void TEXTAPI_DrawCOLRV1_Glyph(TEXTAPI_Font* font, FT_COLR_Paint* paint, plutovg_surface_t* surface, plutovg_canvas_t* canvas, FT_Affine23* transform, float x_bearing, float y_bearing) {
-    FT_Color* palettes;
-    // For now just select palette 0 by default, but technically a font can have multiple different palettes
-    // for different colorschemes. FT_Palette_Data_Get can be used to determine the number of palettes there
-    // are, and sometimes fonts will provide names for each palette, but not always.
-    FT_Palette_Select(font->face, 0, &palettes);
-
-    if (palettes == NULL) {
-        return;
+#define FT_AFFINE23_TO_PLUTOVG_MATRIX(affine)         \
+    (plutovg_matrix_t) {                              \
+        .a = (float)((affine).xx) / (float)(1 << 16), \
+        .b = (float)((affine).yx) / (float)(1 << 16), \
+        .c = (float)((affine).xy) / (float)(1 << 16), \
+        .d = (float)((affine).yy) / (float)(1 << 16), \
+        .e = (float)((affine).dx) / (float)(1 << 16), \
+        .f = (float)((affine).dy) / (float)(1 << 16), \
     }
+
+static inline void TEXTAPI_DrawCOLRV1_Glyph(TEXTAPI_Font* font, FT_COLR_Paint* paint, COLRDrawMetaData* metadata, int recursion_depth) {
+    FT_Color* palettes = metadata->palettes;
+
+    plutovg_surface_t* surface = metadata->surface;
+    plutovg_canvas_t* canvas = metadata->canvas;
 
     switch (paint->format) {
     case FT_COLR_PAINTFORMAT_COLR_LAYERS: {
@@ -553,7 +473,7 @@ static inline void TEXTAPI_DrawCOLRV1_Glyph(TEXTAPI_Font* font, FT_COLR_Paint* p
         while (FT_Get_Paint_Layers(font->face, &paint->u.colr_layers.layer_iterator, &new_paint)) {
             FT_COLR_Paint new_colr_paint;
             FT_Get_Paint(font->face, new_paint, &new_colr_paint);
-            TEXTAPI_DrawCOLRV1_Glyph(font, &new_colr_paint, surface, canvas, transform, x_bearing, y_bearing);
+            TEXTAPI_DrawCOLRV1_Glyph(font, &new_colr_paint, metadata, recursion_depth + 1);
             counter++;
         }
     } break;
@@ -568,8 +488,8 @@ static inline void TEXTAPI_DrawCOLRV1_Glyph(TEXTAPI_Font* font, FT_COLR_Paint* p
         } else {
             Uint32 entry_index = paint->u.solid.color.palette_index;
 
-            plutovg_canvas_set_rgba(canvas, (float)palettes[entry_index].red / 255.0f, (float)palettes[entry_index].green / 255.0f, (float)palettes[entry_index].blue / 255.0f, alpha * (float)palettes[entry_index].alpha / 255.0f);
-            plutovg_canvas_fill_rect(canvas, 0, 0, plutovg_surface_get_width(surface), plutovg_surface_get_height(surface));
+            plutovg_canvas_set_rgba(canvas, (float)(palettes[entry_index].red) / 255.0f, (float)(palettes[entry_index].green) / 255.0f, (float)(palettes[entry_index].blue) / 255.0f, alpha * (float)(palettes[entry_index].alpha) / 255.0f);
+            plutovg_canvas_paint(canvas);
         }
     } break;
 
@@ -611,32 +531,6 @@ static inline void TEXTAPI_DrawCOLRV1_Glyph(TEXTAPI_Font* font, FT_COLR_Paint* p
 
         // plutovg requires color stops to be sorted in ascending order
         SDL_qsort(stops, num_stops, sizeof(stops[0]), compare_color_stops);
-
-        // In order for shears and non-uniform scales to work properly with gradients
-        // the transform must be applied directly to the rendering of the gradient by plutovg
-        // instead of simply adjusting the points defining the gradient
-        plutovg_matrix_t canvas_transform;
-
-        // This translates the y-up coordinate system to the y-down coordinate system used by plutovg
-        plutovg_matrix_t y_down_transform = {
-            .a = 1.0f,
-            .b = 0.0f,
-            .c = 0.0f,
-            .d = -1.0f,
-            .e = -x_bearing,
-            .f = y_bearing,
-        };
-
-        plutovg_matrix_t root_transform = {
-            .a = (float)(transform->xx) / (float)(1 << 16),
-            .b = (float)(transform->yx) / (float)(1 << 16),
-            .c = (float)(transform->xy) / (float)(1 << 16),
-            .d = (float)(transform->yy) / (float)(1 << 16),
-            .e = (float)(transform->dx) / (float)(1 << 16),
-            .f = (float)(transform->dy) / (float)(1 << 16),
-        };
-
-        plutovg_matrix_multiply(&canvas_transform, &root_transform, &y_down_transform);
 
         FT_Vector fixed_p0 = paint->u.linear_gradient.p0;
         FT_Vector fixed_p1 = paint->u.linear_gradient.p1;
@@ -696,7 +590,7 @@ static inline void TEXTAPI_DrawCOLRV1_Glyph(TEXTAPI_Font* font, FT_COLR_Paint* p
         } break;
         }
 
-        plutovg_canvas_set_linear_gradient(canvas, x0, y0, x3, y3, spread_method, stops, num_stops, &canvas_transform);
+        plutovg_canvas_set_linear_gradient(canvas, x0, y0, x3, y3, spread_method, stops, num_stops, NULL);
         plutovg_canvas_paint(canvas);
 
         SDL_free(stops);
@@ -741,32 +635,6 @@ static inline void TEXTAPI_DrawCOLRV1_Glyph(TEXTAPI_Font* font, FT_COLR_Paint* p
         // plutovg requires color stops to be sorted in ascending order
         SDL_qsort(stops, num_stops, sizeof(stops[0]), compare_color_stops);
 
-        // In order for shears and non-uniform scales to work properly with gradients
-        // the transform must be applied directly to the rendering of the gradient by plutovg
-        // instead of simply adjusting the points defining the gradient
-        plutovg_matrix_t canvas_transform;
-
-        // This translates the y-up coordinate system to the y-down coordinate system used by plutovg
-        plutovg_matrix_t y_down_transform = {
-            .a = 1.0f,
-            .b = 0.0f,
-            .c = 0.0f,
-            .d = -1.0f,
-            .e = -x_bearing,
-            .f = y_bearing,
-        };
-
-        plutovg_matrix_t root_transform = {
-            .a = (float)(transform->xx) / (float)(1 << 16),
-            .b = (float)(transform->yx) / (float)(1 << 16),
-            .c = (float)(transform->xy) / (float)(1 << 16),
-            .d = (float)(transform->yy) / (float)(1 << 16),
-            .e = (float)(transform->dx) / (float)(1 << 16),
-            .f = (float)(transform->dy) / (float)(1 << 16),
-        };
-
-        plutovg_matrix_multiply(&canvas_transform, &root_transform, &y_down_transform);
-
         // colrv1 treats c1 as the center
         FT_Vector fixed_center = paint->u.radial_gradient.c1;
         // colrv1 treats c0 as the focal point
@@ -795,7 +663,7 @@ static inline void TEXTAPI_DrawCOLRV1_Glyph(TEXTAPI_Font* font, FT_COLR_Paint* p
         } break;
         }
 
-        plutovg_canvas_set_radial_gradient(canvas, cx, cy, cr, fx, fy, fr, spread_method, stops, num_stops, &canvas_transform);
+        plutovg_canvas_set_radial_gradient(canvas, cx, cy, cr, fx, fy, fr, spread_method, stops, num_stops, NULL);
         plutovg_canvas_paint(canvas);
 
         SDL_free(stops);
@@ -840,32 +708,6 @@ static inline void TEXTAPI_DrawCOLRV1_Glyph(TEXTAPI_Font* font, FT_COLR_Paint* p
         // plutovg requires color stops to be sorted in ascending order
         SDL_qsort(stops, num_stops, sizeof(stops[0]), compare_color_stops);
 
-        // In order for shears and non-uniform scales to work properly with gradients
-        // the transform must be applied directly to the rendering of the gradient by plutovg
-        // instead of simply adjusting the points defining the gradient
-        plutovg_matrix_t canvas_transform;
-
-        // This translates the y-up coordinate system to the y-down coordinate system used by plutovg
-        plutovg_matrix_t y_down_transform = {
-            .a = 1.0f,
-            .b = 0.0f,
-            .c = 0.0f,
-            .d = -1.0f,
-            .e = -x_bearing,
-            .f = y_bearing,
-        };
-
-        plutovg_matrix_t root_transform = {
-            .a = (float)(transform->xx) / (float)(1 << 16),
-            .b = (float)(transform->yx) / (float)(1 << 16),
-            .c = (float)(transform->xy) / (float)(1 << 16),
-            .d = (float)(transform->yy) / (float)(1 << 16),
-            .e = (float)(transform->dx) / (float)(1 << 16),
-            .f = (float)(transform->dy) / (float)(1 << 16),
-        };
-
-        plutovg_matrix_multiply(&canvas_transform, &root_transform, &y_down_transform);
-
         FT_Vector fixed_center = paint->u.sweep_gradient.center;
 
         Vector2 center = {
@@ -891,12 +733,7 @@ static inline void TEXTAPI_DrawCOLRV1_Glyph(TEXTAPI_Font* font, FT_COLR_Paint* p
         } break;
         }
 
-        plutovg_canvas_save(canvas);
-        plutovg_canvas_set_matrix(canvas, &canvas_transform);
-
         sweep_gradient(surface, canvas, center.x, center.y, start_angle, end_angle, stops, num_stops, spread_method);
-
-        plutovg_canvas_restore(canvas);
 
         SDL_free(stops);
     } break;
@@ -904,11 +741,11 @@ static inline void TEXTAPI_DrawCOLRV1_Glyph(TEXTAPI_Font* font, FT_COLR_Paint* p
     case FT_COLR_PAINTFORMAT_GLYPH: {
         plutovg_canvas_save(canvas);
 
-        TEXTAPI_SetGlyphOutlineClip(font, surface, canvas, transform, paint->u.glyph.glyphID, x_bearing, y_bearing);
+        TEXTAPI_SetGlyphOutlineClip(font, metadata, paint->u.glyph.glyphID);
 
         FT_COLR_Paint colr_paint;
         FT_Get_Paint(font->face, paint->u.glyph.paint, &colr_paint);
-        TEXTAPI_DrawCOLRV1_Glyph(font, &colr_paint, surface, canvas, transform, x_bearing, y_bearing);
+        TEXTAPI_DrawCOLRV1_Glyph(font, &colr_paint, metadata, recursion_depth + 1);
 
         plutovg_canvas_restore(canvas);
     } break;
@@ -923,192 +760,123 @@ static inline void TEXTAPI_DrawCOLRV1_Glyph(TEXTAPI_Font* font, FT_COLR_Paint* p
             FT_COLR_Paint colr_paint;
             FT_Get_Paint(font->face, opaque_paint, &colr_paint);
 
-            TEXTAPI_DrawCOLRV1_Glyph(font, &colr_paint, surface, canvas, transform, x_bearing, y_bearing);
+            TEXTAPI_DrawCOLRV1_Glyph(font, &colr_paint, metadata, recursion_depth + 1);
         } else {
             return;
         }
     } break;
 
     case FT_COLR_PAINTFORMAT_TRANSFORM: {
-        FT_Affine23 new_transform;
+        plutovg_matrix_t transform_copy = metadata->transform;
         FT_Affine23 paint_transform = paint->u.transform.affine;
 
-        // The translations are unscaled in the affine23 multiplication, so they
-        // need to be scaled here so they are in the right size instead of the base
-        // font units
-        paint_transform.dx = FT_MulFix(paint_transform.dx, transform->xx);
-        paint_transform.dy = FT_MulFix(paint_transform.dy, transform->yy);
+        plutovg_matrix_multiply(&metadata->transform, &FT_AFFINE23_TO_PLUTOVG_MATRIX(paint_transform), &transform_copy);
 
-        affine23_left_multiply(&paint_transform, transform, &new_transform);
+        if (recursion_depth == 0) {
+            // Translate from y-up coordinate system to y-down coordinate system
+            plutovg_matrix_t y_up_to_y_down = {
+                .a = 1.0f,
+                .b = 0.0f,
+                .c = 0.0f,
+                .d = -1.0f,
+                .e = -metadata->x_bearing,
+                .f = metadata->y_bearing,
+            };
+
+            plutovg_matrix_multiply(&metadata->transform, &metadata->transform, &y_up_to_y_down);
+        }
+
+        plutovg_canvas_save(canvas);
+        plutovg_canvas_set_matrix(canvas, &metadata->transform);
 
         FT_COLR_Paint colr_paint;
         FT_Get_Paint(font->face, paint->u.transform.paint, &colr_paint);
-        TEXTAPI_DrawCOLRV1_Glyph(font, &colr_paint, surface, canvas, &new_transform, x_bearing, y_bearing);
+        TEXTAPI_DrawCOLRV1_Glyph(font, &colr_paint, metadata, recursion_depth + 1);
+
+        plutovg_canvas_restore(canvas);
+        metadata->transform = transform_copy;
     } break;
 
     case FT_COLR_PAINTFORMAT_TRANSLATE: {
-        FT_Affine23 new_transform;
-        FT_Affine23 translate_affine = {
-            .xx = 1 << 16,
-            .xy = 0,
-            .dx = paint->u.translate.dx,
-            .yx = 0,
-            .yy = 1 << 16,
-            .dy = paint->u.translate.dy,
+        plutovg_matrix_t transform_copy = metadata->transform;
+        plutovg_matrix_t translate_affine = {
+            .a = 1.0f,
+            .b = 0.0f,
+            .c = 0.0f,
+            .d = 1.0f,
+            .e = (float)(paint->u.translate.dx) / (float)(1 << 16),
+            .f = (float)(paint->u.translate.dy) / (float)(1 << 16),
         };
 
-        // The translations are unscaled in the affine23 multiplication, so they
-        // need to be scaled here so they are in the right size instead of the base
-        // font units
-        translate_affine.dx = FT_MulFix(translate_affine.dx, transform->xx);
-        translate_affine.dy = FT_MulFix(translate_affine.dy, transform->yy);
+        plutovg_matrix_multiply(&metadata->transform, &translate_affine, &transform_copy);
 
-        affine23_left_multiply(&translate_affine, transform, &new_transform);
+        plutovg_canvas_save(canvas);
+        plutovg_canvas_set_matrix(canvas, &metadata->transform);
 
         FT_COLR_Paint colr_paint;
         FT_Get_Paint(font->face, paint->u.translate.paint, &colr_paint);
-        TEXTAPI_DrawCOLRV1_Glyph(font, &colr_paint, surface, canvas, &new_transform, x_bearing, y_bearing);
+        TEXTAPI_DrawCOLRV1_Glyph(font, &colr_paint, metadata, recursion_depth + 1);
+
+        plutovg_canvas_restore(canvas);
+        metadata->transform = transform_copy;
     } break;
 
     case FT_COLR_PAINTFORMAT_SCALE: {
-        FT_Affine23 new_transform = {
-            .xx = 1 << 16,
-            .xy = 0,
-            .dx = 0,
-            .yx = 0,
-            .yy = 1 << 16,
-            .dy = 0,
-        };
+        plutovg_matrix_t transform_copy = metadata->transform;
+        plutovg_matrix_t scale_affine = PLUTOVG_IDENTITY_MATRIX;
 
-        // The dx and dy components need to be appropriately scaled
-        // by the xx and yy components of the root transform
+        float cx = (float)(paint->u.scale.center_x) / (float)(1 << 16);
+        float cy = (float)(paint->u.scale.center_y) / (float)(1 << 16);
+        float scale_x = (float)(paint->u.scale.scale_x) / (float)(1 << 16);
+        float scale_y = (float)(paint->u.scale.scale_y) / (float)(1 << 16);
 
-        FT_Affine23 translate_to_center = {
-            .xx = 1 << 16,
-            .xy = 0,
-            .dx = -FT_MulFix(paint->u.scale.center_x, transform->xx),
-            .yx = 0,
-            .yy = 1 << 16,
-            .dy = -FT_MulFix(paint->u.scale.center_y, transform->yy),
-        };
+        plutovg_matrix_translate(&scale_affine, cx, cy);
+        plutovg_matrix_scale(&scale_affine, scale_x, scale_y);
+        plutovg_matrix_translate(&scale_affine, -cx, -cy);
 
-        FT_Affine23 scale_affine = {
-            .xx = paint->u.scale.scale_x,
-            .xy = 0,
-            .dx = 0,
-            .yx = 0,
-            .yy = paint->u.scale.scale_y,
-            .dy = 0,
-        };
+        plutovg_matrix_multiply(&metadata->transform, &scale_affine, &transform_copy);
 
-        FT_Affine23 translate_back = {
-            .xx = 1 << 16,
-            .xy = 0,
-            .dx = FT_MulFix(paint->u.scale.center_x, transform->xx),
-            .yx = 0,
-            .yy = 1 << 16,
-            .dy = FT_MulFix(paint->u.scale.center_y, transform->yy),
-        };
-
-        FT_Affine23 temp1, temp2;
-        affine23_left_multiply(&scale_affine, &translate_to_center, &temp1);
-        affine23_left_multiply(&translate_back, &temp1, &temp2);
-
-        affine23_left_multiply(&temp2, transform, &new_transform);
+        plutovg_canvas_save(canvas);
+        plutovg_canvas_set_matrix(canvas, &metadata->transform);
 
         FT_COLR_Paint colr_paint;
         FT_Get_Paint(font->face, paint->u.scale.paint, &colr_paint);
-        TEXTAPI_DrawCOLRV1_Glyph(font, &colr_paint, surface, canvas, &new_transform, x_bearing, y_bearing);
+        TEXTAPI_DrawCOLRV1_Glyph(font, &colr_paint, metadata, recursion_depth + 1);
+
+        plutovg_canvas_restore(canvas);
+        metadata->transform = transform_copy;
     } break;
 
     case FT_COLR_PAINTFORMAT_ROTATE: {
-        FT_Affine23 new_transform = {
-            .xx = 1 << 16,
-            .xy = 0,
-            .dx = 0,
-            .yx = 0,
-            .yy = 1 << 16,
-            .dy = 0,
-        };
-
-        // The dx and dy components need to be appropriately scaled
-        // by the xx and yy components of the root transform
-
-        FT_Affine23 translate_to_center = {
-            .xx = 1 << 16,
-            .xy = 0,
-            .dx = -FT_MulFix(paint->u.rotate.center_x, transform->xx),
-            .yx = 0,
-            .yy = 1 << 16,
-            .dy = -FT_MulFix(paint->u.rotate.center_y, transform->yy),
-        };
+        plutovg_matrix_t transform_copy = metadata->transform;
+        plutovg_matrix_t rotate_affine = PLUTOVG_IDENTITY_MATRIX;
 
         float angle = (float)(paint->u.rotate.angle) / (float)(1 << 16) * 180.0f;
         angle *= SDL_PI_F / 180.0f;
 
-        float angle_cos = SDL_cosf(angle);
-        float angle_sin = SDL_sinf(angle);
+        float cx = (float)(paint->u.rotate.center_x) / (float)(1 << 16);
+        float cy = (float)(paint->u.rotate.center_y) / (float)(1 << 16);
 
-        float xx = angle_cos;
-        float xy = -angle_sin;
-        float yx = angle_sin;
-        float yy = angle_cos;
+        plutovg_matrix_translate(&rotate_affine, cx, cy);
+        plutovg_matrix_rotate(&rotate_affine, angle);
+        plutovg_matrix_translate(&rotate_affine, -cx, -cy);
 
-        FT_Fixed fixed_xx = (FT_Fixed)(xx * (float)(1 << 16));
-        FT_Fixed fixed_xy = (FT_Fixed)(xy * (float)(1 << 16));
-        FT_Fixed fixed_yx = (FT_Fixed)(yx * (float)(1 << 16));
-        FT_Fixed fixed_yy = (FT_Fixed)(yy * (float)(1 << 16));
+        plutovg_matrix_multiply(&metadata->transform, &rotate_affine, &transform_copy);
 
-        FT_Affine23 rotate_affine = {
-            .xx = fixed_xx,
-            .xy = fixed_xy,
-            .dx = 0,
-            .yx = fixed_yx,
-            .yy = fixed_yy,
-            .dy = 0,
-        };
-
-        FT_Affine23 translate_back = {
-            .xx = 1 << 16,
-            .xy = 0,
-            .dx = FT_MulFix(paint->u.rotate.center_x, transform->xx),
-            .yx = 0,
-            .yy = 1 << 16,
-            .dy = FT_MulFix(paint->u.rotate.center_y, transform->yy),
-        };
-
-        FT_Affine23 temp1, temp2;
-        affine23_left_multiply(&rotate_affine, &translate_to_center, &temp1);
-        affine23_left_multiply(&translate_back, &temp1, &temp2);
-
-        affine23_left_multiply(&temp2, transform, &new_transform);
+        plutovg_canvas_save(canvas);
+        plutovg_canvas_set_matrix(canvas, &metadata->transform);
 
         FT_COLR_Paint colr_paint;
         FT_Get_Paint(font->face, paint->u.rotate.paint, &colr_paint);
-        TEXTAPI_DrawCOLRV1_Glyph(font, &colr_paint, surface, canvas, &new_transform, x_bearing, y_bearing);
+        TEXTAPI_DrawCOLRV1_Glyph(font, &colr_paint, metadata, recursion_depth + 1);
+
+        plutovg_canvas_restore(canvas);
+        metadata->transform = transform_copy;
     } break;
 
     case FT_COLR_PAINTFORMAT_SKEW: {
-        FT_Affine23 new_transform = {
-            .xx = 1 << 16,
-            .xy = 0,
-            .dx = 0,
-            .yx = 0,
-            .yy = 1 << 16,
-            .dy = 0,
-        };
-
-        // The dx and dy components need to be appropriately scaled
-        // by the xx and yy components of the root transform
-
-        FT_Affine23 translate_to_center = {
-            .xx = 1 << 16,
-            .xy = 0,
-            .dx = -FT_MulFix(paint->u.skew.center_x, transform->xx),
-            .yx = 0,
-            .yy = 1 << 16,
-            .dy = -FT_MulFix(paint->u.skew.center_y, transform->yy),
-        };
+        plutovg_matrix_t transform_copy = metadata->transform;
+        plutovg_matrix_t skew_affine = PLUTOVG_IDENTITY_MATRIX;
 
         float skew_x_angle = (float)(paint->u.skew.x_skew_angle) / (float)(1 << 16) * 180.0f;
         skew_x_angle *= SDL_PI_F / 180.0f;
@@ -1116,39 +884,26 @@ static inline void TEXTAPI_DrawCOLRV1_Glyph(TEXTAPI_Font* font, FT_COLR_Paint* p
         float skew_y_angle = (float)(paint->u.skew.y_skew_angle) / (float)(1 << 16) * 180.0f;
         skew_y_angle *= SDL_PI_F / 180.0f;
 
-        float xy = -SDL_tanf(skew_x_angle);
-        float yx = SDL_tanf(skew_y_angle);
+        float cx = (float)(paint->u.skew.center_x) / (float)(1 << 16);
+        float cy = (float)(paint->u.skew.center_y) / (float)(1 << 16);
 
-        FT_Fixed fixed_xy = (FT_Fixed)(xy * (float)(1 << 16));
-        FT_Fixed fixed_yx = (FT_Fixed)(yx * (float)(1 << 16));
+        plutovg_matrix_translate(&skew_affine, cx, cy);
+        // The colrv1 spec defines the x_shear as -tan(x_angle), but plutovg only calculates
+        // the tangent of each angle passed, so passing in -skew_x_angle works since tan(-x) = -tan(x)
+        plutovg_matrix_shear(&skew_affine, -skew_x_angle, skew_y_angle);
+        plutovg_matrix_translate(&skew_affine, -cx, -cy);
 
-        FT_Affine23 skew_affine = {
-            .xx = 1 << 16,
-            .xy = fixed_xy,
-            .dx = 0,
-            .yx = fixed_yx,
-            .yy = 1 << 16,
-            .dy = 0,
-        };
+        plutovg_matrix_multiply(&metadata->transform, &skew_affine, &transform_copy);
 
-        FT_Affine23 translate_back = {
-            .xx = 1 << 16,
-            .xy = 0,
-            .dx = FT_MulFix(paint->u.skew.center_x, transform->xx),
-            .yx = 0,
-            .yy = 1 << 16,
-            .dy = FT_MulFix(paint->u.skew.center_y, transform->yy),
-        };
-
-        FT_Affine23 temp1, temp2;
-        affine23_left_multiply(&skew_affine, &translate_to_center, &temp1);
-        affine23_left_multiply(&translate_back, &temp1, &temp2);
-
-        affine23_left_multiply(&temp2, transform, &new_transform);
+        plutovg_canvas_save(canvas);
+        plutovg_canvas_set_matrix(canvas, &metadata->transform);
 
         FT_COLR_Paint colr_paint;
         FT_Get_Paint(font->face, paint->u.skew.paint, &colr_paint);
-        TEXTAPI_DrawCOLRV1_Glyph(font, &colr_paint, surface, canvas, &new_transform, x_bearing, y_bearing);
+        TEXTAPI_DrawCOLRV1_Glyph(font, &colr_paint, metadata, recursion_depth + 1);
+
+        plutovg_canvas_restore(canvas);
+        metadata->transform = transform_copy;
     } break;
 
     case FT_COLR_PAINTFORMAT_COMPOSITE: {
@@ -1295,22 +1050,64 @@ static inline void TEXTAPI_DrawCOLRV1_Glyph(TEXTAPI_Font* font, FT_COLR_Paint* p
         } break;
         }
 
-        plutovg_surface_t* composite_surface = plutovg_surface_create(plutovg_surface_get_width(surface), plutovg_surface_get_height(surface));
-        plutovg_canvas_t* composite_canvas = plutovg_canvas_create(composite_surface);
-        plutovg_canvas_set_operator(composite_canvas, operator);
+        Uint32 surface_width = plutovg_surface_get_width(surface);
+        Uint32 surface_height = plutovg_surface_get_height(surface);
 
-        FT_COLR_Paint colr_paint;
-        FT_Get_Paint(font->face, paint->u.composite.backdrop_paint, &colr_paint);
-        TEXTAPI_DrawCOLRV1_Glyph(font, &colr_paint, composite_surface, composite_canvas, transform, x_bearing, y_bearing);
+        plutovg_surface_t* backdrop_surface = plutovg_surface_create(surface_width, surface_height);
+        plutovg_canvas_t* backdrop_canvas = plutovg_canvas_create(backdrop_surface);
+        plutovg_canvas_set_matrix(backdrop_canvas, &metadata->transform);
 
-        FT_Get_Paint(font->face, paint->u.composite.source_paint, &colr_paint);
-        TEXTAPI_DrawCOLRV1_Glyph(font, &colr_paint, composite_surface, composite_canvas, transform, x_bearing, y_bearing);
+        COLRDrawMetaData backdrop_metadata = {
+            .surface = backdrop_surface,
+            .canvas = backdrop_canvas,
+            .transform = metadata->transform,
+            .palettes = metadata->palettes,
+            .x_bearing = metadata->x_bearing,
+            .y_bearing = metadata->y_bearing,
+        };
 
-        plutovg_canvas_set_texture(canvas, composite_surface, PLUTOVG_TEXTURE_TYPE_PLAIN, 1, NULL);
+        FT_COLR_Paint backdrop_paint;
+        FT_Get_Paint(font->face, paint->u.composite.backdrop_paint, &backdrop_paint);
+        TEXTAPI_DrawCOLRV1_Glyph(font, &backdrop_paint, &backdrop_metadata, recursion_depth + 1);
+
+        plutovg_surface_t* source_surface = plutovg_surface_create(surface_width, surface_height);
+        plutovg_canvas_t* source_canvas = plutovg_canvas_create(source_surface);
+        plutovg_canvas_set_matrix(source_canvas, &metadata->transform);
+
+        COLRDrawMetaData source_metadata = {
+            .surface = source_surface,
+            .canvas = source_canvas,
+            .transform = metadata->transform,
+            .palettes = metadata->palettes,
+            .x_bearing = metadata->x_bearing,
+            .y_bearing = metadata->y_bearing,
+        };
+
+        FT_COLR_Paint source_paint;
+        FT_Get_Paint(font->face, paint->u.composite.source_paint, &source_paint);
+        TEXTAPI_DrawCOLRV1_Glyph(font, &source_paint, &source_metadata, recursion_depth + 1);
+
+        // The blending happens after the two surfaces have been drawn normally
+        plutovg_canvas_set_matrix(backdrop_canvas, &PLUTOVG_IDENTITY_MATRIX);
+        plutovg_canvas_set_operator(backdrop_canvas, operator);
+
+        plutovg_canvas_set_texture(backdrop_canvas, source_surface, PLUTOVG_TEXTURE_TYPE_PLAIN, 1, NULL);
+        plutovg_canvas_paint(backdrop_canvas);
+
+        plutovg_canvas_save(canvas);
+        // Need to reset the canvas matrix since the composite_surface is simply being overlayed onto the current canvas
+        plutovg_canvas_set_matrix(canvas, &PLUTOVG_IDENTITY_MATRIX);
+
+        plutovg_canvas_set_texture(canvas, backdrop_surface, PLUTOVG_TEXTURE_TYPE_PLAIN, 1, NULL);
         plutovg_canvas_paint(canvas);
 
-        plutovg_canvas_destroy(composite_canvas);
-        plutovg_surface_destroy(composite_surface);
+        plutovg_canvas_restore(canvas);
+
+        plutovg_canvas_destroy(backdrop_canvas);
+        plutovg_surface_destroy(backdrop_surface);
+
+        plutovg_canvas_destroy(source_canvas);
+        plutovg_surface_destroy(source_surface);
     } break;
 
     case FT_COLR_PAINTFORMAT_UNSUPPORTED: {
@@ -1340,6 +1137,24 @@ static inline TEXTAPI_Glyph* TEXTAPI_GetGlyph(TEXTAPI_Font* font, Uint32 glyphID
                 Uint32 surface_width = font->face->glyph->metrics.width >> 6;
                 Uint32 surface_height = font->face->glyph->metrics.height >> 6;
 
+                float x_bearing = (float)(font->face->glyph->metrics.horiBearingX) / (float)(1 << 6);
+                float y_bearing = (float)(font->face->glyph->metrics.horiBearingY) / (float)(1 << 6);
+
+                bitmap_left = (int)(x_bearing);
+                bitmap_top = (int)(y_bearing);
+
+                FT_ClipBox clipBox;
+                if (FT_Get_Color_Glyph_ClipBox(font->face, glyphID, &clipBox)) {
+                    x_bearing = (float)(clipBox.bottom_left.x) / (float)(1 << 6);
+                    y_bearing = (float)(clipBox.top_left.y) / (float)(1 << 6);
+
+                    bitmap_left = (int)(x_bearing);
+                    bitmap_top = (int)(y_bearing);
+
+                    surface_width = SDL_max(clipBox.bottom_right.x - clipBox.bottom_left.x, clipBox.top_right.x - clipBox.top_left.x) >> 6;
+                    surface_height = SDL_max(clipBox.top_right.y - clipBox.bottom_right.y, clipBox.top_left.y - clipBox.bottom_left.y) >> 6;
+                }
+
                 if (surface_width == 0) {
                     surface_width = FT_MulFix(font->face->bbox.xMax, font->face->size->metrics.x_scale) >> 6;
                 }
@@ -1347,34 +1162,30 @@ static inline TEXTAPI_Glyph* TEXTAPI_GetGlyph(TEXTAPI_Font* font, Uint32 glyphID
                     surface_height = (float)(font->face->size->metrics.height) / (float)(1 << 6);
                 }
 
-                float x_bearing = (float)(font->face->glyph->metrics.horiBearingX) / (float)(1 << 6);
-                float y_bearing = (float)(font->face->glyph->metrics.horiBearingY) / (float)(1 << 6);
-
                 if (y_bearing == 0) {
                     y_bearing = (float)(font->face->size->metrics.ascender) / (float)(1 << 6);
                 }
 
-                bitmap_left = (int)(x_bearing);
-                bitmap_top = (int)(y_bearing);
-
-                // Make sure the surface has enough space to account for the left bearing of the glyph
-                surface_width += bitmap_left;
-
                 plutovg_surface_t* surface = plutovg_surface_create(surface_width, surface_height);
                 plutovg_canvas_t* canvas = plutovg_canvas_create(surface);
 
-                // Initialize identity transform
-                FT_Affine23 root_transform = {
-                    .xx = 1 << 16,
-                    .xy = 0,
-                    .dx = 0,
-                    .yy = 1 << 16,
-                    .yx = 0,
-                    .dy = 0,
+                // For now just select palette 0 by default, but technically a font can have multiple different palettes
+                // for different colorschemes. FT_Palette_Data_Get can be used to determine the number of palettes there
+                // are, and sometimes fonts will provide names for each palette, but not always.
+                FT_Color* palettes;
+                FT_Palette_Select(font->face, 0, &palettes);
+
+                COLRDrawMetaData root_metadata = {
+                    .surface = surface,
+                    .canvas = canvas,
+                    .palettes = palettes,
+                    .x_bearing = x_bearing,
+                    .y_bearing = y_bearing,
+                    .transform = PLUTOVG_IDENTITY_MATRIX,
                 };
 
                 // TEXTAPI_TestCOLRV1_Glyph(font, &root_paint_glyph, surface_width, surface_height);
-                TEXTAPI_DrawCOLRV1_Glyph(font, &root_paint_glyph, surface, canvas, &root_transform, x_bearing, y_bearing);
+                TEXTAPI_DrawCOLRV1_Glyph(font, &root_paint_glyph, &root_metadata, 0);
 
                 pixbuf.width = surface_width;
                 pixbuf.height = surface_height;
@@ -1463,7 +1274,7 @@ static inline TEXTAPI_Glyph* TEXTAPI_GetGlyph(TEXTAPI_Font* font, Uint32 glyphID
                     .z = 0,
                     .w = pixbuf.width,
                     .h = pixbuf.height,
-                    .d = 0,
+                    .d = 1,
                 },
                 false);
 
@@ -1778,7 +1589,13 @@ TEXTAPI_RenderInfo* TEXTAPI_GenRenderInfoFromString(TEXTAPI_Font* font, RenderCo
                 uint32_t subGlyphIndexStart = i;
                 uint32_t subGlyphIndexEnd = i + 1;
 
-                if (glyph_info[i].codepoint == 0 && font->fallbackFonts.len > 0) {
+                // For now the basic idea will be to look for zero codepoints, which indicates
+                // the font doesn't have a glyph for that character, and also to look for clusters
+                // that haven't been resolved to a single codepoint. This will work for many-to-one glyph
+                // but will fail for one-to-many glyph substitutions.
+                if (
+                    font->fallbackFonts.len > 0 &&
+                    (glyph_info[i].codepoint == 0 || (i < glyph_count - 1 && glyph_info[i].cluster == glyph_info[i + 1].cluster))) {
                     uint32_t subTextStart = true_byte_start + glyph_info[i].cluster;
                     uint32_t subTextEnd = len;
 
@@ -1991,7 +1808,12 @@ uint32_t TEXTAPI_MeasureText(TEXTAPI_Font* font, const char* string, uint32_t le
                 uint32_t subGlyphIndexStart = i;
                 uint32_t subGlyphIndexEnd = i + 1;
 
-                if (glyph_info[i].codepoint == 0 && font->fallbackFonts.len > 0) {
+                // For now the basic idea will be to look for clusters that haven't been resolved
+                // to a single codepoint. This will work for many-to-one glyph substitutions like most emojis
+                // are, but will fail for one-to-many glyph substitutions.
+                if (
+                    font->fallbackFonts.len > 0 &&
+                    (glyph_info[i].codepoint == 0 || (i < glyph_count - 1 && glyph_info[i].cluster == glyph_info[i + 1].cluster))) {
                     uint32_t subTextStart = byte_start + glyph_info[i].cluster;
                     uint32_t subTextEnd = len;
 

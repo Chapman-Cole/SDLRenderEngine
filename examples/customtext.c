@@ -15,6 +15,12 @@ GPUText fpsDisplay;
 GPUTexture* texture;
 SDL_GPUSampler* sampler;
 
+#ifdef _WIN32
+static const char* default_font_path = "C:\\WINDOWS\\FONTS\\CONSOLA.TTF";
+#elif defined(__linux__)
+static const char* default_font_path = "";
+#endif
+
 static inline float lerp(float start, float end, float t) {
     return start * (1 - t) + end * t;
 }
@@ -123,7 +129,7 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv) {
     AppContextSetSwapchainParameters(&appContext, SDL_GPU_SWAPCHAINCOMPOSITION_SDR, SDL_GPU_PRESENTMODE_VSYNC);
     AppContextSetLatencyEasing(&appContext, 3);
 
-    font = TEXTAPI_LoadFont(appContext.textContext, "/home/cole/Fonts/Google_Sans_Code/static/GoogleSansCode-Regular.ttf", 0, 24.0f, 96 * appContext.displayScale, 96 * appContext.displayScale);
+    font = TEXTAPI_LoadFont(appContext.textContext, default_font_path, 0, 24.0f, 96 * appContext.displayScale, 96 * appContext.displayScale);
 
     GPUTextCreate(&textObj1, &appContext, font, "This is a test to see how well this works", 0, &RENDER_COLOR_MAKE(1.0f, 1.0f, 1.0f, 1.0f));
     TEXTAPI_MeasureText(textObj1.font, textObj1.string, textObj1.string_len, &textObj1.width, &textObj1.height);
@@ -157,6 +163,22 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv) {
     plutovg_surface_t* surface = plutovg_surface_create(400, 400);
     plutovg_canvas_t* canvas = plutovg_canvas_create(surface);
 
+    plutovg_canvas_set_rgba(canvas, 1, 1, 1, 1);
+    plutovg_canvas_fill_rect(canvas, 0, 0, 400, 400);
+
+    plutovg_surface_t* surface2 = plutovg_surface_create(50, 50);
+    plutovg_canvas_t* canvas2 = plutovg_canvas_create(surface2);
+
+    plutovg_canvas_set_rgba(canvas2, 1, 0, 0, 1);
+    plutovg_canvas_circle(canvas2, 25, 25, 25);
+    plutovg_canvas_fill(canvas2);
+
+    plutovg_canvas_set_texture(canvas, surface2, PLUTOVG_TEXTURE_TYPE_PLAIN, 1, NULL);
+    plutovg_canvas_paint(canvas);
+
+    plutovg_canvas_destroy(canvas2);
+    plutovg_surface_destroy(surface2);
+
     plutovg_gradient_stop_t stops[] = {
         {.color = {.r = 1, .g = 1, .b = 0, .a = 0.5}, .offset = 0},
         {.color = {.r = 1, .g = 0, .b = 0, .a = 0}, .offset = 1},
@@ -164,8 +186,19 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv) {
     int num_stops = sizeof(stops) / sizeof(stops[0]);
     plutovg_spread_method_t spread_method = PLUTOVG_SPREAD_METHOD_PAD;
 
-    plutovg_canvas_set_radial_gradient(canvas, 200, 200, 200, 200, 200, 0, spread_method, stops, num_stops, NULL);
-    plutovg_canvas_paint(canvas);
+    plutovg_matrix_t matrix;
+    plutovg_matrix_t rotate;
+    plutovg_matrix_t translate;
+
+    plutovg_matrix_init_translate(&matrix, 150, 150);
+    plutovg_matrix_rotate(&matrix, -SDL_PI_F / 6.0f);
+    plutovg_matrix_shear(&matrix, -10, 0);
+
+    plutovg_canvas_set_matrix(canvas, &matrix);
+
+    plutovg_canvas_set_rgba(canvas, 0, 0, 0, 1);
+    plutovg_canvas_rect(canvas, -50, -50, 100, 100);
+    plutovg_canvas_fill(canvas);
 
     TransferContextData new_data = GPUTransferContextAcquireStagingBuffer(&appContext.transferContext, 400 * 400 * 4);
 
@@ -239,9 +272,6 @@ SDL_AppResult SDL_AppIterate(void* appstate) {
     DrawRectangle(&renderContext, (float[2]){250, 250}, (float[2]){textObj1.width, textObj1.height}, &RENDER_COLOR_MAKE(0.0f, 1.0f, 0.0f, 0.7f));
 
     DrawTextureQuad(&renderContext, (float[2]){400, 400}, (float[2]){400, 400}, texture, sampler);
-
-    DrawRectangle(&renderContext, (float[2]){700, 700}, (float[2]){200, 200}, &RENDER_COLOR_MAKE(1, 0, 0, 0.5));
-    DrawRectangle(&renderContext, (float[2]){800, 800}, (float[2]){200, 200}, &RENDER_COLOR_MAKE(0, 0, 1, 0.5));
 
     RenderContextEnd(&renderContext);
     return SDL_APP_CONTINUE;

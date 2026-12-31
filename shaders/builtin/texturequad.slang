@@ -3,8 +3,8 @@ struct VertexStageInput {
 };
 
 struct VertexToFragment {
-    float2 pos;
-    float2 uv;
+    float2 pos : POSITION;
+    float2 uv : TEXCOORD;
     float4 sv_position : SV_Position;
 };
 

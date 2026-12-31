@@ -92,15 +92,24 @@ static void SDLCALL font_fallback_callback(void* userdata, const char* const* fi
 }
 
 SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv) {
-    AppContextInit(&appContext, "main", APP_CONTEXT_DEVICE_DRIVER_AGNOSTIC, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY, false, 1'000'000);
+    AppContextInit(
+        &appContext, "main",
+        APP_CONTEXT_DEVICE_DRIVER_AGNOSTIC,
+        SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY,
+        false,
+        1'000'000);
     AppContextSetSwapchainParameters(&appContext, SDL_GPU_SWAPCHAINCOMPOSITION_SDR, SDL_GPU_PRESENTMODE_VSYNC);
     AppContextSetLatencyEasing(&appContext, 3);
 
     FontRegistryCreate(&fontRegistry, &appContext);
-    FontRegistrySet(&fontRegistry, "Hack-Regular15", font_path, 15.0f);
+    FontRegistrySet(&fontRegistry, "Hack-Regular15", font_path, 60.0f);
+#ifdef _WIN32
+    TEXTAPI_AddFallbackFont(FontRegistryGet(&fontRegistry, "Hack-Regular15"), "C:\\WINDOWS\\FONTS\\SEGUIEMJ.TTF", 0);
+#elif defined(__linux__)
     FontRegistrySet(&fontRegistry, "Noto-Sans-Emoji", "/home/cole/Fonts/Noto_Color_Emoji/NotoColorEmoji-Regular.ttf", 15.0f);
+#endif
 
-    InputContextCreate(&inputContext, &appContext, FontRegistryGet(&fontRegistry, "Hack-Regular15"), &RENDER_COLOR_MAKE(1.0, 1.0, 1.0, 1.0f), &RENDER_COLOR_MAKE(1.0, 1.0, 1.0, 1.0f), (InputContextLayout){.x = 0, .y = 0, .width = 1000, .height = 1000});
+    InputContextCreate(&inputContext, &appContext, FontRegistryGet(&fontRegistry, "Hack-Regular15"), &RENDER_COLOR_MAKE(1.0, 1.0, 1.0, 1.0f), &RENDER_COLOR_MAKE(1.0, 1.0, 1.0, 1.0f), (InputContextLayout){.x = 0, .y = 0, .width = appContext.windowWidthPixels, .height = appContext.windowHeightPixels});
     InputContextSetLayoutMode(&inputContext, INPUT_CONTEXT_LAYOUT_MODE_SCROLLABLE);
 
     testFont = TEXTAPI_LoadFont(appContext.textContext, font_path, 0, 15.0f, 96 * appContext.displayScale, 96 * appContext.displayScale);
@@ -196,6 +205,10 @@ SDL_AppResult SDL_AppEvent(void* appstate, SDL_Event* event) {
             }
         } break;
         }
+    } else if (event->type == SDL_EVENT_WINDOW_RESIZED) {
+        int windowWidth, windowHeight;
+        SDL_GetWindowSizeInPixels(appContext.window, &windowWidth, &windowHeight);
+        InputContextUpdateLayout(&inputContext, (InputContextLayout){.x = 0, .y = 0, .width = windowWidth, .height = windowHeight});
     }
 
     InputContextProcessEvent(&inputContext, event);
