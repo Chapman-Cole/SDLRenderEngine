@@ -460,6 +460,367 @@ static inline void affine23_left_multiply(FT_Affine23* left, FT_Affine23* right,
         .f = (float)((affine).dy) / (float)(1 << 16), \
     }
 
+static inline float min_float(float a, float b) {
+    return SDL_min(a, b);
+}
+
+// First parameter is the backdrop color and the second parameter is the source color
+typedef plutovg_color_t (*blend_function)(plutovg_color_t*, plutovg_color_t*);
+
+static plutovg_color_t blend_normal(plutovg_color_t* backdrop, plutovg_color_t* source) {
+    return *source;
+}
+
+static plutovg_color_t blend_multiply(plutovg_color_t* backdrop, plutovg_color_t* source) {
+    return (plutovg_color_t){
+        .r = backdrop->r * source->r,
+        .g = backdrop->g * source->g,
+        .b = backdrop->b * source->b,
+        .a = 1,
+    };
+}
+
+static plutovg_color_t blend_screen(plutovg_color_t* backdrop, plutovg_color_t* source) {
+    return (plutovg_color_t){
+        .r = backdrop->r + source->r - (backdrop->r * source->r),
+        .g = backdrop->g + source->g - (backdrop->g * source->g),
+        .b = backdrop->b + source->b - (backdrop->b * source->b),
+        .a = 1,
+    };
+}
+
+static plutovg_color_t blend_hard_light(plutovg_color_t* backdrop, plutovg_color_t* source) {
+    if (
+        backdrop->r <= 0.5 &&
+        backdrop->g <= 0.5 &&
+        backdrop->b <= 0.5) {
+        return blend_multiply(
+            backdrop,
+            &(plutovg_color_t){
+                .r = 2.0f * source->r,
+                .g = 2.0f * source->g,
+                .b = 2.0f * source->b,
+                .a = 1,
+            });
+    } else {
+        return blend_screen(
+            backdrop,
+            &(plutovg_color_t){
+                .r = 2.0f * source->r - 1.0f,
+                .g = 2.0f * source->g - 1.0f,
+                .b = 2.0f * source->b - 1.0f,
+                .a = 1,
+            });
+    }
+}
+
+static plutovg_color_t blend_overlay(plutovg_color_t* backdrop, plutovg_color_t* source) {
+    return blend_hard_light(source, backdrop);
+}
+
+static plutovg_color_t blend_darken(plutovg_color_t* backdrop, plutovg_color_t* source) {
+    return (plutovg_color_t){
+        .r = SDL_min(backdrop->r, source->r),
+        .g = SDL_min(backdrop->g, source->g),
+        .b = SDL_min(backdrop->b, source->b),
+        .a = 1,
+    };
+}
+
+static plutovg_color_t blend_lighten(plutovg_color_t* backdrop, plutovg_color_t* source) {
+    return (plutovg_color_t){
+        .r = SDL_max(backdrop->r, source->r),
+        .g = SDL_max(backdrop->g, source->g),
+        .b = SDL_max(backdrop->b, source->b),
+        .a = 1,
+    };
+}
+
+static plutovg_color_t blend_color_dodge(plutovg_color_t* backdrop, plutovg_color_t* source) {
+    if (
+        backdrop->r == 0 &&
+        backdrop->g == 0 &&
+        backdrop->b == 0) {
+        return (plutovg_color_t){.r = 0, .g = 0, .b = 0, .a = 1};
+    } else if (
+        source->r == 1.0f &&
+        source->g == 1.0f &&
+        source->b == 1.0f) {
+        return (plutovg_color_t){.r = 1, .g = 1, .b = 1, .a = 1};
+    } else {
+        return (plutovg_color_t){
+            .r = min_float(1.0f, backdrop->r / (1.0f - source->r)),
+            .g = min_float(1.0f, backdrop->g / (1.0f - source->g)),
+            .b = min_float(1.0f, backdrop->b / (1.0f - source->b)),
+            .a = 1,
+        };
+    }
+}
+
+static plutovg_color_t blend_color_burn(plutovg_color_t* backdrop, plutovg_color_t* source) {
+    if (
+        backdrop->r == 1 &&
+        backdrop->g == 1 &&
+        backdrop->b == 1) {
+        return (plutovg_color_t){.r = 1, .g = 1, .b = 1, .a = 1};
+    } else if (
+        source->r == 0 &&
+        source->g == 0 &&
+        source->b == 0) {
+        return (plutovg_color_t){.r = 0, .g = 0, .b = 0, .a = 1};
+    } else {
+        return (plutovg_color_t){
+            .r = 1.0f - min_float(1.0f, (1 - backdrop->r) / source->r),
+            .g = 1.0f - min_float(1.0f, (1 - backdrop->g) / source->g),
+            .b = 1.0f - min_float(1.0f, (1 - backdrop->b) / source->b),
+            .a = 1,
+        };
+    }
+}
+
+static plutovg_color_t blend_soft_light(plutovg_color_t* backdrop, plutovg_color_t* source) {
+    if (
+        source->r <= 0.5f &&
+        source->g <= 0.5f &&
+        source->b <= 0.5f) {
+        return (plutovg_color_t){
+            .r = backdrop->r - (1.0f - 2.0f * source->r) * backdrop->r * (1 - backdrop->r),
+            .g = backdrop->g - (1.0f - 2.0f * source->g) * backdrop->g * (1 - backdrop->g),
+            .b = backdrop->b - (1.0f - 2.0f * source->b) * backdrop->b * (1 - backdrop->b),
+            .a = 1,
+        };
+    } else {
+        plutovg_color_t d_cb;
+        if (
+            backdrop->r <= 0.25f &&
+            backdrop->g <= 0.25f &&
+            backdrop->b <= 0.25f) {
+            d_cb = (plutovg_color_t){
+                .r = ((16.0f * backdrop->r - 12.0f) * backdrop->r + 4.0f) * backdrop->r,
+                .g = ((16.0f * backdrop->g - 12.0f) * backdrop->g + 4.0f) * backdrop->g,
+                .b = ((16.0f * backdrop->b - 12.0f) * backdrop->b + 4.0f) * backdrop->b,
+                .a = 1,
+            };
+        } else {
+            d_cb = (plutovg_color_t){
+                .r = SDL_sqrtf(backdrop->r),
+                .g = SDL_sqrtf(backdrop->g),
+                .b = SDL_sqrtf(backdrop->b),
+                .a = 1,
+            };
+        }
+
+        return (plutovg_color_t){
+            .r = backdrop->r + (2.0f * source->r - 1.0f) * (d_cb.r - backdrop->r),
+            .g = backdrop->g + (2.0f * source->g - 1.0f) * (d_cb.g - backdrop->g),
+            .b = backdrop->b + (2.0f * source->b - 1.0f) * (d_cb.b - backdrop->b),
+            .a = 1,
+        };
+    }
+}
+
+static plutovg_color_t blend_difference(plutovg_color_t* backdrop, plutovg_color_t* source) {
+    return (plutovg_color_t){
+        .r = SDL_fabsf(backdrop->r - source->r),
+        .g = SDL_fabsf(backdrop->g - source->g),
+        .b = SDL_fabsf(backdrop->b - source->b),
+        .a = 1.0f,
+    };
+}
+
+static plutovg_color_t blend_exclusion(plutovg_color_t* backdrop, plutovg_color_t* source) {
+    return (plutovg_color_t){
+        .r = backdrop->r + source->r - 2.0f * backdrop->r * source->r,
+        .g = backdrop->g + source->g - 2.0f * backdrop->g * source->g,
+        .b = backdrop->b + source->b - 2.0f * backdrop->b * source->b,
+        .a = 1,
+    };
+}
+
+static inline float min3_float(float a, float b, float c) {
+    float min_ab = SDL_min(a, b);
+    return SDL_min(min_ab, c);
+}
+
+static inline float max3_float(float a, float b, float c) {
+    float max_ab = SDL_max(a, b);
+    return SDL_max(max_ab, c);
+}
+
+static inline float Lum(plutovg_color_t* color) {
+    return 0.3f * color->r + 0.59f * color->g + 0.11f * color->b;
+}
+
+static plutovg_color_t ClipColor(plutovg_color_t* color) {
+    float L = Lum(color);
+    float n = min3_float(color->r, color->g, color->b);
+    float x = max3_float(color->r, color->g, color->b);
+
+    plutovg_color_t output = *color;
+
+    if (n < 0) {
+        output = (plutovg_color_t){
+            .r = L + (((color->r - L) * L) / (L - n)),
+            .g = L + (((color->g - L) * L) / (L - n)),
+            .b = L + (((color->b - L) * L) / (L - n)),
+            .a = 1,
+        };
+    }
+
+    if (x > 1) {
+        output = (plutovg_color_t){
+            .r = L + (((color->r - L) * (1.0f - L)) / (x - L)),
+            .g = L + (((color->g - L) * (1.0f - L)) / (x - L)),
+            .b = L + (((color->b - L) * (1.0f - L)) / (x - L)),
+            .a = 1.0f,
+        };
+    }
+
+    return output;
+}
+
+static plutovg_color_t SetLum(plutovg_color_t* color, float l) {
+    float d = l - Lum(color);
+    plutovg_color_t new_color;
+
+    new_color.r = color->r + d;
+    new_color.g = color->g + d;
+    new_color.b = color->b + d;
+    new_color.a = 1.0f;
+
+    return ClipColor(&new_color);
+}
+
+static inline float saturation(plutovg_color_t* color) {
+    return max3_float(color->r, color->g, color->b) - min3_float(color->r, color->g, color->b);
+}
+
+static plutovg_color_t SetSaturation(plutovg_color_t* color, float s) {
+    plutovg_color_t output = *color;
+
+    float* cmin;
+    float* cmid;
+    float* cmax;
+
+    float* color_pointers[3] = {&output.r, &output.g, &output.b};
+    for (int i = 1; i < 3; i++) {
+        for (int j = i; j > 0 && *color_pointers[j - 1] > *color_pointers[j]; j--) {
+            float* temp = color_pointers[j - 1];
+            color_pointers[j - 1] = color_pointers[j];
+            color_pointers[j] = temp;
+        }
+    }
+
+    cmin = color_pointers[0];
+    cmid = color_pointers[1];
+    cmax = color_pointers[2];
+
+    if (*cmax > *cmin) {
+        *cmid = (((*cmid - *cmin) * s) / (*cmax - *cmin));
+        *cmax = s;
+    } else {
+        *cmid = 0;
+        *cmax = 0;
+    }
+
+    *cmin = 0;
+
+    return output;
+}
+
+static plutovg_color_t blend_hue(plutovg_color_t* backdrop, plutovg_color_t* source) {
+    plutovg_color_t parameter1 = SetSaturation(source, saturation(backdrop));
+    return SetLum(&parameter1, Lum(backdrop));
+}
+
+static plutovg_color_t blend_saturation(plutovg_color_t* backdrop, plutovg_color_t* source) {
+    plutovg_color_t parameter1 = SetSaturation(backdrop, saturation(source));
+    return SetLum(&parameter1, Lum(backdrop));
+}
+
+static plutovg_color_t blend_color(plutovg_color_t* backdrop, plutovg_color_t* source) {
+    return SetLum(source, Lum(backdrop));
+}
+
+static plutovg_color_t blend_luminosity(plutovg_color_t* backdrop, plutovg_color_t* source) {
+    return SetLum(backdrop, Lum(source));
+}
+
+typedef plutovg_color_t (*porter_duff_function)(plutovg_color_t*, plutovg_color_t*, blend_function);
+
+// backdrop and source must be in straight rgba format, but the output will be in the pre-multiplied alpha format
+// Based on the blending formula defined here: https://www.w3.org/TR/compositing-1/#blending
+static inline plutovg_color_t source_over_blend(plutovg_color_t* backdrop, plutovg_color_t* source, blend_function blend) {
+    float backdrop_alpha = backdrop->a;
+    float source_alpha = source->a;
+
+    plutovg_color_t blended_color = blend(backdrop, source);
+
+    return (plutovg_color_t){
+        .r = source_alpha * (1 - backdrop_alpha) * source->r + source_alpha * backdrop_alpha * blended_color.r + (1 - source_alpha) * backdrop_alpha * backdrop->r,
+        .g = source_alpha * (1 - backdrop_alpha) * source->g + source_alpha * backdrop_alpha * blended_color.g + (1 - source_alpha) * backdrop_alpha * backdrop->g,
+        .b = source_alpha * (1 - backdrop_alpha) * source->b + source_alpha * backdrop_alpha * blended_color.b + (1 - source_alpha) * backdrop_alpha * backdrop->b,
+        .a = source_alpha * (1 - backdrop_alpha) + source_alpha * backdrop_alpha + (1 - source_alpha) * backdrop_alpha,
+    };
+}
+
+// An implementation of the porter-duff compositing operator "lighter", which colrv1 calls "plus". It will not actually apply
+// a blend since colrv1 defines all the blending modes to be based around the source-over porter-duff operator, but keeps
+// the parameter to match the function signature of "porter_duff_function"
+// Like above, backdrop and source are expected to be in straight rgba format, and the output will be in pre-multiplied alpha format
+static inline plutovg_color_t porter_duff_lighter(plutovg_color_t* backdrop, plutovg_color_t* source, blend_function blend) {
+    return (plutovg_color_t){
+        .r = source->a * source->r + backdrop->a * backdrop->r,
+        .g = source->a * source->g + backdrop->a * backdrop->g,
+        .b = source->a * source->b + backdrop->a * backdrop->b,
+        .a = source->a + backdrop->a,
+    };
+}
+
+typedef struct ColorBGRA {
+    uint8_t b;
+    uint8_t g;
+    uint8_t r;
+    uint8_t a;
+} ColorBGRA;
+
+// Uses the given blend function to blend the two surfaces, and saves the result to backdrop
+static void apply_blend_to_surface(plutovg_surface_t* backdrop, plutovg_surface_t* source, porter_duff_function porter_duff, blend_function blend, Uint32 width, Uint32 height) {
+    uint8_t* backdrop_data = plutovg_surface_get_data(backdrop);
+    uint8_t* source_data = plutovg_surface_get_data(source);
+
+    uint32_t backdrop_pitch = plutovg_surface_get_stride(backdrop);
+    uint32_t source_pitch = plutovg_surface_get_stride(source);
+
+    for (uint32_t i = 0; i < height; i++) {
+        for (uint32_t j = 0; j < width; j++) {
+            ColorBGRA* backdrop_raw_color = (ColorBGRA*)(&backdrop_data[(i * backdrop_pitch) + (j * sizeof(ColorBGRA))]);
+            ColorBGRA* source_raw_color = (ColorBGRA*)(&source_data[(i * source_pitch) + (j * sizeof(ColorBGRA))]);
+
+            plutovg_color_t backdrop_color;
+            backdrop_color.a = (float)(backdrop_raw_color->a) / 255.0f;
+            float backdrop_alpha = backdrop_color.a != 0.0f ? backdrop_color.a : 1.0f;
+            backdrop_color.r = ((float)(backdrop_raw_color->r) / 255.0f) / backdrop_alpha;
+            backdrop_color.g = ((float)(backdrop_raw_color->g) / 255.0f) / backdrop_alpha;
+            backdrop_color.b = ((float)(backdrop_raw_color->b) / 255.0f) / backdrop_alpha;
+
+            plutovg_color_t source_color;
+            source_color.a = (float)(source_raw_color->a) / 255.0f;
+            float source_alpha = source_color.a != 0.0f ? source_color.a : 1.0f;
+            source_color.r = ((float)(source_raw_color->r) / 255.0f) / source_alpha;
+            source_color.g = ((float)(source_raw_color->g) / 255.0f) / source_alpha;
+            source_color.b = ((float)(source_raw_color->b) / 255.0f) / source_alpha;
+
+            plutovg_color_t result = porter_duff(&backdrop_color, &source_color, blend);
+
+            backdrop_raw_color->r = (uint8_t)(result.r * 255.0f);
+            backdrop_raw_color->g = (uint8_t)(result.g * 255.0f);
+            backdrop_raw_color->b = (uint8_t)(result.b * 255.0f);
+            backdrop_raw_color->a = (uint8_t)(result.a * 255.0f);
+        }
+    }
+}
+
 static inline void TEXTAPI_DrawCOLRV1_Glyph(TEXTAPI_Font* font, FT_COLR_Paint* paint, COLRDrawMetaData* metadata, int recursion_depth) {
     FT_Color* palettes = metadata->palettes;
 
@@ -913,6 +1274,9 @@ static inline void TEXTAPI_DrawCOLRV1_Glyph(TEXTAPI_Font* font, FT_COLR_Paint* p
 
         plutovg_operator_t operator = PLUTOVG_OPERATOR_SRC_OVER;
 
+        porter_duff_function porter_duff_op = source_over_blend;
+        blend_function blend_op = NULL;
+
         switch (paint->u.composite.composite_mode) {
         case FT_COLR_COMPOSITE_CLEAR: {
             operator = PLUTOVG_OPERATOR_CLEAR;
@@ -965,83 +1329,72 @@ static inline void TEXTAPI_DrawCOLRV1_Glyph(TEXTAPI_Font* font, FT_COLR_Paint* p
             // Note: In the future it might be possible for me to implement the blending modes manually
 
         case FT_COLR_COMPOSITE_PLUS: {
-            // Currently unsupported by plutovg
-            SDL_Log("TEXTAPI: COLRV1 Unsupported blend mode: FT_COLR_COMPOSITE_PLUS");
+            // plus and lighter both describe the same porter-duff operation
+            // setting blend_op to blend_normal won't actually influence porter_duff_lighter since it ignores
+            // the blend parameter, but it will signal to use the apply_blend_to_surface function instead of
+            // of the plutovg functions, which is why it is set here
+            porter_duff_op = porter_duff_lighter;
+            blend_op = blend_normal;
         } break;
 
         case FT_COLR_COMPOSITE_SCREEN: {
-            // Currently unsupported by plutovg
-            SDL_Log("TEXTAPI: COLRV1 Unsupported blend mode: FT_COLR_COMPOSITE_SCREEN");
+            blend_op = blend_screen;
         } break;
 
         case FT_COLR_COMPOSITE_OVERLAY: {
-            // Currently unsupported by plutovg
-            SDL_Log("TEXTAPI: COLRV1 Unsupported blend mode: FT_COLR_COMPOSITE_OVERLAY");
+            blend_op = blend_overlay;
         } break;
 
         case FT_COLR_COMPOSITE_DARKEN: {
-            // Currently unsupported by plutovg
-            SDL_Log("TEXTAPI: COLRV1 Unsupported blend mode: FT_COLR_COMPOSITE_DARKEN");
+            blend_op = blend_darken;
         } break;
 
         case FT_COLR_COMPOSITE_LIGHTEN: {
-            // Currently unsupported by plutovg
-            SDL_Log("TEXTAPI: COLRV1 Unsupported blend mode: FT_COLR_COMPOSITE_LIGHTEN");
+            blend_op = blend_lighten;
         } break;
 
         case FT_COLR_COMPOSITE_COLOR_DODGE: {
-            // Currently unsupported by plutovg
-            SDL_Log("TEXTAPI: COLRV1 Unsupported blend mode: FT_COLR_COMPOSITE_COLOR_DODGE");
+            blend_op = blend_color_dodge;
         } break;
 
         case FT_COLR_COMPOSITE_COLOR_BURN: {
-            // Currently unsupported by plutovg
-            SDL_Log("TEXTAPI: COLRV1 Unsupported blend mode: FT_COLR_COMPOSITE_COLOR_BURN");
+            blend_op = blend_color_burn;
         } break;
 
         case FT_COLR_COMPOSITE_HARD_LIGHT: {
-            // Currently unsupported by plutovg
-            SDL_Log("TEXTAPI: COLRV1 Unsupported blend mode: FT_COLR_COMPOSITE_HARD_LIGHT");
+            blend_op = blend_hard_light;
         } break;
 
         case FT_COLR_COMPOSITE_SOFT_LIGHT: {
-            // Currently unsupported by plutovg
-            SDL_Log("TEXTAPI: COLRV1 Unsupported blend mode: FT_COLR_COMPOSITE_SOFT_LIGHT");
+            blend_op = blend_soft_light;
         } break;
 
         case FT_COLR_COMPOSITE_DIFFERENCE: {
-            // Currently unsupported by plutovg
-            SDL_Log("TEXTAPI: COLRV1 Unsupported blend mode: FT_COLR_COMPOSITE_DIFFERENCE");
+            blend_op = blend_difference;
         } break;
 
         case FT_COLR_COMPOSITE_EXCLUSION: {
-            // Currently unsupported by plutovg
-            SDL_Log("TEXTAPI: COLRV1 Unsupported blend mode: FT_COLR_COMPOSITE_EXCLUSION");
+            blend_op = blend_exclusion;
         } break;
 
         case FT_COLR_COMPOSITE_MULTIPLY: {
-            // Currently unsupported by plutovg
-            SDL_Log("TEXTAPI: COLRV1 Unsupported blend mode: FT_COLR_COMPOSITE_MULTIPLY");
+            blend_op = blend_multiply;
         } break;
 
         case FT_COLR_COMPOSITE_HSL_HUE: {
-            // Currently unsupported by plutovg
-            SDL_Log("TEXTAPI: COLRV1 Unsupported blend mode: FT_COLR_COMPOSITE_HSL_HUE");
+            blend_op = blend_hue;
         } break;
 
         case FT_COLR_COMPOSITE_HSL_SATURATION: {
-            // Currently unsupported by plutovg
-            SDL_Log("TEXTAPI: COLRV1 Unsupported blend mode: FT_COLR_COMPOSITE_HSL_SATURATION");
+            blend_op = blend_saturation;
         } break;
 
         case FT_COLR_COMPOSITE_HSL_COLOR: {
-            // Currently unsupported by plutovg
-            SDL_Log("TEXTAPI: COLRV1 Unsupported blend mode: FT_COLR_COMPOSITE_HSL_COLOR");
+            blend_op = blend_color;
         } break;
 
         case FT_COLR_COMPOSITE_HSL_LUMINOSITY: {
-            // Currently unsupported by plutovg
-            SDL_Log("TEXTAPI: COLRV1 Unsupported blend mode: FT_COLR_COMPOSITE_HSL_LUMINOSITY");
+            blend_op = blend_luminosity;
         } break;
 
         default: {
@@ -1088,11 +1441,15 @@ static inline void TEXTAPI_DrawCOLRV1_Glyph(TEXTAPI_Font* font, FT_COLR_Paint* p
         TEXTAPI_DrawCOLRV1_Glyph(font, &source_paint, &source_metadata, recursion_depth + 1);
 
         // The blending happens after the two surfaces have been drawn normally
-        plutovg_canvas_set_matrix(backdrop_canvas, &PLUTOVG_IDENTITY_MATRIX);
-        plutovg_canvas_set_operator(backdrop_canvas, operator);
+        if (blend_op == NULL) {
+            plutovg_canvas_set_matrix(backdrop_canvas, &PLUTOVG_IDENTITY_MATRIX);
+            plutovg_canvas_set_operator(backdrop_canvas, operator);
 
-        plutovg_canvas_set_texture(backdrop_canvas, source_surface, PLUTOVG_TEXTURE_TYPE_PLAIN, 1, NULL);
-        plutovg_canvas_paint(backdrop_canvas);
+            plutovg_canvas_set_texture(backdrop_canvas, source_surface, PLUTOVG_TEXTURE_TYPE_PLAIN, 1, NULL);
+            plutovg_canvas_paint(backdrop_canvas);
+        } else {
+            apply_blend_to_surface(backdrop_surface, source_surface, porter_duff_op, blend_op, surface_width, surface_height);
+        }
 
         plutovg_canvas_save(canvas);
         // Need to reset the canvas matrix since the composite_surface is simply being overlayed onto the current canvas
